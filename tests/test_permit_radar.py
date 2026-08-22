@@ -268,6 +268,17 @@ class Upserts(unittest.TestCase):
         self.assertFalse(db.store_raw(self.conn, "el_dorado", "permit_detail",
                                       "http://x", "same"))
 
+    def test_raw_documents_round_trip_through_gzip(self):
+        original = "<html>" + ("permit detail " * 500) + "</html>"
+        db.store_raw(self.conn, "el_dorado", "permit_detail", "http://x", original)
+        row = self.conn.execute("SELECT * FROM raw_documents").fetchone()
+        self.assertEqual(db.read_raw(row), original)
+        self.assertLess(len(row["content"]), len(original.encode()))
+
+    def test_read_raw_tolerates_uncompressed_rows(self):
+        """Databases written before content was gzipped still read back."""
+        self.assertEqual(db.read_raw("plain text"), "plain text")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

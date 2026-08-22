@@ -44,6 +44,7 @@ a permit type.
 | `discover-types` | Learn the permit type names a county uses |
 | `fetch` | Pull permits issued in a date window |
 | `export` | Write a filtered CSV |
+| `reparse` | Rebuild permits from stored raw pages, no network |
 | `stats` | Show row counts, top types and recent runs |
 | `presets` | List the trade presets available to `export` |
 
@@ -142,10 +143,18 @@ against one detail page each before being stored.
 
 ## Storage
 
-`raw_documents` keeps every response exactly as fetched, so a parser bug is
-repairable later without re-scraping. `permits` holds the normalised rows the
-export reads. `permit_types` is the per-county type catalogue. `fetch_runs`
-records each run's window, counts and outcome.
+`raw_documents` keeps every response exactly as fetched — gzipped, since an
+eTRAKiT detail page is ~105 KB of mostly VIEWSTATE and compresses about 10:1.
+When the parser is fixed or extended, `reparse` re-reads those stored pages
+instead of going back to the county:
+
+```bash
+python -m permit_radar reparse --county el_dorado
+```
+
+`permits` holds the normalised rows the export reads. `permit_types` is the
+per-county type catalogue. `fetch_runs` records each run's window, counts and
+outcome.
 
 Re-fetching a permit updates its row in place and bumps `updated_at`; a permit
 that moves from ISSUED to FINALED is corrected, not duplicated. Only non-empty

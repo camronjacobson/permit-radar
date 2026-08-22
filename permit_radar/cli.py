@@ -168,6 +168,45 @@ def cmd_export(args):
     return 0
 
 
+def cmd_reparse(args):
+    """Rebuild normalised permits from stored raw pages, with no network use.
+
+    This is the payoff for keeping raw_documents: when the parser is fixed or
+    extended, existing pages are re-read instead of re-scraped.
+    """
+    conn = db.init(args.database)
+    source_cls = get_source(args.county)
+    source = source_cls(session=None, conn=conn, log=_log)
+
+    rows = conn.execute(
+        "SELECT url, content FROM raw_documents WHERE county=? AND kind='permit_detail'"
+        " ORDER BY id",
+        (args.county,),
+    ).fetchall()
+    _log(f"re-parsing {len(rows)} stored detail pages for {source.display_name}...")
+
+    updated = unchanged = skipped = 0
+    for index, row in enumerate(rows, 1):
+        html_text = db.read_raw(row)
+        permit_no = row["url"].rsplit("activityNo=", 1)[-1].strip()
+        if not permit_no:
+            skipped += 1
+            continue
+        values = source.parse_detail(html_text, url=row["url"])
+        outcome = db.upsert_permit(conn, args.county, permit_no, values)
+        if outcome == "unchanged":
+            unchanged += 1
+        else:
+            updated += 1
+        if index % 200 == 0:
+            conn.commit()
+    conn.commit()
+
+    _log(f"done: {updated} changed, {unchanged} unchanged, {skipped} skipped")
+    conn.close()
+    return 0
+
+
 def cmd_stats(args):
     conn = db.init(args.database)
     _log("permits by county:")
@@ -269,6 +308,11 @@ def build_parser():
     p.add_argument("--since", help="ISO start date, overrides --days")
     p.add_argument("--until", help="ISO end date")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("reparse",
+                       help="rebuild permits from stored raw pages (no network)")
+    p.add_argument("--county", default="el_dorado", choices=sorted(REGISTRY))
+    p.set_defaults(func=cmd_reparse)
 
     p = sub.add_parser("stats", help="show what is in the database")
     p.set_defaults(func=cmd_stats)

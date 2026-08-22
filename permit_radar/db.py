@@ -12,6 +12,8 @@ from ISSUED to FINALED is corrected in place.
 
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import sqlite3
 import time
@@ -23,9 +25,12 @@ CREATE TABLE IF NOT EXISTS raw_documents (
     kind          TEXT    NOT NULL,      -- 'issued_index' | 'permit_detail' | 'type_sweep'
     url           TEXT    NOT NULL,
     request_body  TEXT,
-    sha256        TEXT    NOT NULL,
+    sha256        TEXT    NOT NULL,      -- hash of the *uncompressed* content
     fetched_at    TEXT    NOT NULL,
-    content       TEXT    NOT NULL
+    -- gzipped UTF-8. An eTRAKiT detail page is ~105 KB of mostly VIEWSTATE and
+    -- Telerik markup and compresses about 10:1, which is the difference
+    -- between a 9 MB and an 82 MB database for a single 30-day pull.
+    content       BLOB    NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_raw_county_kind ON raw_documents (county, kind);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_raw_sha ON raw_documents (county, sha256);
@@ -130,24 +135,31 @@ def init(path):
 
 
 def store_raw(conn, county, kind, url, content, request_body=None):
-    """Persist a raw response. Returns True if newly stored.
+    """Persist a raw response, gzipped. Returns True if newly stored.
 
     Deduplicated on content hash so cached refetches do not grow the table.
     """
-    import hashlib
-
-    sha = hashlib.sha256(content.encode("utf-8", "replace")).hexdigest()
+    raw = content.encode("utf-8", "replace")
+    sha = hashlib.sha256(raw).hexdigest()
     try:
         conn.execute(
             "INSERT INTO raw_documents (county, kind, url, request_body, sha256,"
             " fetched_at, content) VALUES (?,?,?,?,?,?,?)",
             (county, kind, url,
              request_body.decode("utf-8", "replace") if isinstance(request_body, bytes) else request_body,
-             sha, _now(), content),
+             sha, _now(), gzip.compress(raw, 6)),
         )
         return True
     except sqlite3.IntegrityError:
         return False
+
+
+def read_raw(row):
+    """Decompress a raw_documents row's content back to text."""
+    blob = row["content"] if isinstance(row, sqlite3.Row) else row
+    if isinstance(blob, str):          # tolerate pre-compression rows
+        return blob
+    return gzip.decompress(blob).decode("utf-8", "replace")
 
 
 def upsert_permit(conn, county, permit_no, values):
