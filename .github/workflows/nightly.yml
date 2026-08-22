@@ -1,0 +1,94 @@
+name: Nightly permit pull
+
+# 06:00 UTC is roughly 22:00-23:00 Pacific, so the run lands after the county
+# has finished issuing for the day and the CSVs are ready before morning.
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "Days of issued permits to pull"
+        required: false
+        default: "30"
+
+# Never let two runs scrape the county at the same time.
+concurrency:
+  group: nightly-permit-pull
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          # No dependency step: the scraper is standard library only.
+
+      - name: Restore database and response cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            permits.db
+            cache/
+          # A unique key each run, with restore-keys falling back to the most
+          # recent previous cache. If it is ever evicted the next run simply
+          # refetches and rebuilds, so a cache miss costs time, not data.
+          key: permit-radar-${{ github.run_id }}
+          restore-keys: |
+            permit-radar-
+
+      - name: Run tests
+        run: python -m unittest discover -s tests
+
+      - name: Initialise database
+        run: python -m permit_radar init-db
+
+      - name: Refresh permit type catalogue
+        # Short lookback: this only needs to catch newly introduced types.
+        run: python -m permit_radar discover-types --county el_dorado --lookback 14
+
+      - name: Fetch issued permits
+        run: |
+          python -m permit_radar fetch \
+            --county el_dorado \
+            --days "${{ github.event.inputs.days || '30' }}"
+
+      - name: Build CSV exports
+        run: |
+          python -m permit_radar export-all --county el_dorado --days 30 \
+            --outdir exports --dated
+          python -m permit_radar export-all --county el_dorado --days 30 \
+            --outdir exports/latest
+
+      - name: Summary
+        run: |
+          python -m permit_radar stats >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
+
+      - name: Commit exports
+        run: |
+          git config user.name  "permit-radar-bot"
+          git config user.email "actions@github.com"
+          git add exports/
+          if git diff --staged --quiet; then
+            echo "no export changes"
+          else
+            git commit -m "Nightly permit export $(date -u +%Y-%m-%d)"
+            git push
+          fi
+
+      - name: Upload exports as workflow artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: permit-exports
+          path: exports/latest/
+          retention-days: 90

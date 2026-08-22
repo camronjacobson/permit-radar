@@ -169,6 +169,54 @@ def cmd_export(args):
     return 0
 
 
+def cmd_export_all(args):
+    """Write one CSV per trade preset into a directory, plus a manifest.
+
+    This is what the nightly job runs: the manifest gives each delivery a
+    provenance record without anyone having to open the database.
+    """
+    import json
+
+    conn = db.init(args.database)
+    outdir = args.outdir
+    if args.dated:
+        outdir = os.path.join(outdir, _dt.date.today().isoformat())
+    os.makedirs(outdir, exist_ok=True)
+
+    issued_from, issued_to = export.default_window(args.days)
+    manifest = {
+        "generated_at": _dt.datetime.now().isoformat(timespec="seconds"),
+        "issued_from": issued_from,
+        "issued_to": issued_to,
+        "county": args.county or "all",
+        "files": {},
+    }
+
+    counties = [args.county] if args.county else None
+    for name in sorted(export.PRESETS):
+        filt = export.Filter.from_preset(
+            name, counties=counties, issued_from=issued_from, issued_to=issued_to
+        )
+        rows = export.query(conn, filt)
+        path = os.path.join(outdir, f"{name}.csv")
+        export.write_csv(rows, path)
+        manifest["files"][f"{name}.csv"] = len(rows)
+        _log(f"  {len(rows):5}  {name}.csv")
+
+    total = conn.execute(
+        "SELECT COUNT(*) FROM permits WHERE issued_date BETWEEN ? AND ?",
+        (issued_from, issued_to),
+    ).fetchone()[0]
+    manifest["permits_in_window"] = total
+
+    with open(os.path.join(outdir, "manifest.json"), "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle, indent=2)
+
+    _log(f"\n{total} permits issued {issued_from} .. {issued_to} -> {outdir}")
+    conn.close()
+    return 0
+
+
 def cmd_reparse(args):
     """Rebuild normalised permits from stored raw pages, with no network use.
 
@@ -312,6 +360,16 @@ def build_parser():
     p.add_argument("--since", help="ISO start date, overrides --days")
     p.add_argument("--until", help="ISO end date")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("export-all",
+                       help="write one CSV per preset (used by the nightly job)")
+    p.add_argument("--outdir", default="exports", help="output directory")
+    p.add_argument("--dated", action="store_true",
+                   help="write into a YYYY-MM-DD subdirectory")
+    p.add_argument("--county", help="restrict to one county")
+    p.add_argument("--days", type=int, default=30,
+                   help="issued within this many days (default: 30)")
+    p.set_defaults(func=cmd_export_all)
 
     p = sub.add_parser("reparse",
                        help="rebuild permits from stored raw pages (no network)")

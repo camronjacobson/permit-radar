@@ -1,10 +1,13 @@
-# Local data — regenerate with `fetch`; never commit scraped content
+# Local data — regenerate with `fetch`; never commit scraped raw content
 permits.db
 permits.db-wal
 permits.db-shm
 cache/
-*.csv
 *.log
+
+# Ad-hoc CSVs at the repo root are scratch output.
+# The nightly job's deliverables live in exports/ and ARE committed.
+/*.csv
 
 # Python
 __pycache__/
