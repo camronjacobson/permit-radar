@@ -1,0 +1,12 @@
+# Local data — regenerate with `fetch`; never commit scraped content
+permits.db
+permits.db-wal
+permits.db-shm
+cache/
+*.csv
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/

@@ -1,0 +1,228 @@
+"""SQLite storage: raw documents plus a normalised, multi-county permit table.
+
+Two layers on purpose. ``raw_documents`` keeps every page and API response
+exactly as fetched, so a parser bug is repairable months later without going
+back to the county. ``permits`` holds the normalised rows that the CSV export
+reads from.
+
+Dedupe key is (county, permit_no). Re-fetching a permit updates the row and
+bumps ``updated_at`` rather than inserting a duplicate, so a permit that moves
+from ISSUED to FINALED is corrected in place.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS raw_documents (
+    id            INTEGER PRIMARY KEY,
+    county        TEXT    NOT NULL,
+    kind          TEXT    NOT NULL,      -- 'issued_index' | 'permit_detail' | 'type_sweep'
+    url           TEXT    NOT NULL,
+    request_body  TEXT,
+    sha256        TEXT    NOT NULL,
+    fetched_at    TEXT    NOT NULL,
+    content       TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_raw_county_kind ON raw_documents (county, kind);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_raw_sha ON raw_documents (county, sha256);
+
+CREATE TABLE IF NOT EXISTS permits (
+    id                INTEGER PRIMARY KEY,
+    county            TEXT NOT NULL,
+    permit_no         TEXT NOT NULL,
+
+    permit_type       TEXT,
+    permit_subtype    TEXT,
+    status            TEXT,
+
+    applied_date      TEXT,              -- ISO-8601 date, or NULL
+    approved_date     TEXT,
+    issued_date       TEXT,
+    finaled_date      TEXT,
+    expiration_date   TEXT,
+
+    description       TEXT,
+    notes             TEXT,              -- staff log; often the richest scope detail
+
+    site_address      TEXT,
+    site_city         TEXT,
+    site_state        TEXT,
+    site_zip          TEXT,
+    site_apn          TEXT,
+    subdivision       TEXT,
+    tract             TEXT,
+    block             TEXT,
+    lot               TEXT,
+    section_twp_rng   TEXT,
+    lot_sq_ft         TEXT,
+    total_sq_ft       TEXT,
+
+    -- Not published by El Dorado County's public portal. Kept so that
+    -- counties which do publish them (Placer/Accela) share one schema.
+    valuation         REAL,
+    contractor_name   TEXT,
+    cslb_license      TEXT,
+
+    source_url        TEXT,
+    first_seen_at     TEXT NOT NULL,
+    updated_at        TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_permit ON permits (county, permit_no);
+CREATE INDEX IF NOT EXISTS ix_permit_issued ON permits (county, issued_date);
+CREATE INDEX IF NOT EXISTS ix_permit_type   ON permits (county, permit_type);
+
+CREATE TABLE IF NOT EXISTS permit_types (
+    county        TEXT NOT NULL,
+    permit_type   TEXT NOT NULL,
+    truncated     INTEGER NOT NULL DEFAULT 0,
+    discovered_at TEXT NOT NULL,
+    PRIMARY KEY (county, permit_type)
+);
+
+CREATE TABLE IF NOT EXISTS fetch_runs (
+    id            INTEGER PRIMARY KEY,
+    county        TEXT NOT NULL,
+    started_at    TEXT NOT NULL,
+    finished_at   TEXT,
+    window_start  TEXT,
+    window_end    TEXT,
+    found         INTEGER DEFAULT 0,
+    inserted      INTEGER DEFAULT 0,
+    updated       INTEGER DEFAULT 0,
+    status        TEXT,
+    detail        TEXT
+);
+"""
+
+# Columns the upsert manages, in a fixed order.
+PERMIT_FIELDS = (
+    "permit_type", "permit_subtype", "status",
+    "applied_date", "approved_date", "issued_date", "finaled_date",
+    "expiration_date", "description", "notes",
+    "site_address", "site_city", "site_state", "site_zip", "site_apn",
+    "subdivision", "tract", "block", "lot", "section_twp_rng",
+    "lot_sq_ft", "total_sq_ft",
+    "valuation", "contractor_name", "cslb_license", "source_url",
+)
+
+
+def _now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def connect(path):
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def init(path):
+    conn = connect(path)
+    conn.executescript(SCHEMA)
+    conn.commit()
+    return conn
+
+
+def store_raw(conn, county, kind, url, content, request_body=None):
+    """Persist a raw response. Returns True if newly stored.
+
+    Deduplicated on content hash so cached refetches do not grow the table.
+    """
+    import hashlib
+
+    sha = hashlib.sha256(content.encode("utf-8", "replace")).hexdigest()
+    try:
+        conn.execute(
+            "INSERT INTO raw_documents (county, kind, url, request_body, sha256,"
+            " fetched_at, content) VALUES (?,?,?,?,?,?,?)",
+            (county, kind, url,
+             request_body.decode("utf-8", "replace") if isinstance(request_body, bytes) else request_body,
+             sha, _now(), content),
+        )
+        return True
+    except sqlite3.IntegrityError:
+        return False
+
+
+def upsert_permit(conn, county, permit_no, values):
+    """Insert or update one permit. Returns 'inserted' | 'updated' | 'unchanged'.
+
+    Only non-empty incoming values overwrite existing ones, so a sparse
+    re-fetch never blanks out a field we already have.
+    """
+    now = _now()
+    row = conn.execute(
+        "SELECT * FROM permits WHERE county=? AND permit_no=?", (county, permit_no)
+    ).fetchone()
+
+    if row is None:
+        cols = ", ".join(PERMIT_FIELDS)
+        marks = ", ".join("?" for _ in PERMIT_FIELDS)
+        conn.execute(
+            f"INSERT INTO permits (county, permit_no, {cols}, first_seen_at, updated_at)"
+            f" VALUES (?, ?, {marks}, ?, ?)",
+            (county, permit_no, *[values.get(f) for f in PERMIT_FIELDS], now, now),
+        )
+        return "inserted"
+
+    changes = {}
+    for field in PERMIT_FIELDS:
+        new = values.get(field)
+        if new in (None, ""):
+            continue
+        if row[field] != new:
+            changes[field] = new
+    if not changes:
+        return "unchanged"
+
+    assignments = ", ".join(f"{k}=?" for k in changes)
+    conn.execute(
+        f"UPDATE permits SET {assignments}, updated_at=? WHERE county=? AND permit_no=?",
+        (*changes.values(), now, county, permit_no),
+    )
+    return "updated"
+
+
+def save_types(conn, county, types):
+    """Record discovered permit type names. ``types`` is an iterable of str."""
+    now = _now()
+    for name in types:
+        conn.execute(
+            "INSERT OR IGNORE INTO permit_types (county, permit_type, truncated,"
+            " discovered_at) VALUES (?,?,?,?)",
+            (county, name, 1 if name.endswith("...") else 0, now),
+        )
+
+
+def load_types(conn, county, include_truncated=False):
+    sql = "SELECT permit_type FROM permit_types WHERE county=?"
+    if not include_truncated:
+        sql += " AND truncated=0"
+    return [r[0] for r in conn.execute(sql + " ORDER BY permit_type", (county,))]
+
+
+def start_run(conn, county, window_start, window_end):
+    cur = conn.execute(
+        "INSERT INTO fetch_runs (county, started_at, window_start, window_end,"
+        " status) VALUES (?,?,?,?,'running')",
+        (county, _now(), window_start, window_end),
+    )
+    conn.commit()
+    return cur.lastrowid
+
+
+def finish_run(conn, run_id, found, inserted, updated, status, detail=None):
+    conn.execute(
+        "UPDATE fetch_runs SET finished_at=?, found=?, inserted=?, updated=?,"
+        " status=?, detail=? WHERE id=?",
+        (_now(), found, inserted, updated, status,
+         detail if isinstance(detail, str) or detail is None else json.dumps(detail),
+         run_id),
+    )
+    conn.commit()

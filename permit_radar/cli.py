@@ -1,0 +1,295 @@
+"""Command line entry point.
+
+    python -m permit_radar discover-types --county el_dorado
+    python -m permit_radar fetch --county el_dorado --days 30
+    python -m permit_radar export --preset reroof --days 7 --out leads.csv
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import os
+import sys
+import time
+
+from . import db, export
+from .cache import Cache
+from .errors import BlockedError, PermitRadarError
+from .http_client import Session
+from .sources import REGISTRY, get_source
+
+DEFAULT_DB = "permits.db"
+DEFAULT_CACHE = "cache"
+
+
+def _log(message):
+    print(message, flush=True)
+
+
+def _build(args):
+    """Create the session, database connection and source adapter."""
+    conn = db.init(args.database)
+    cache = Cache(args.cache_dir, enabled=not args.no_cache)
+    session = Session(cache=cache, rate_limit=args.rate_limit, log=_log)
+    source_cls = get_source(args.county)
+    return conn, cache, source_cls(session, conn, log=_log)
+
+
+# -- commands ---------------------------------------------------------------
+
+def cmd_init_db(args):
+    conn = db.init(args.database)
+    conn.close()
+    _log(f"initialised {args.database}")
+    return 0
+
+
+def cmd_discover_types(args):
+    conn, cache, source = _build(args)
+    _log(f"discovering permit types for {source.display_name} "
+         f"({args.lookback} day lookback)...")
+    types = source.discover_types(lookback_days=args.lookback,
+                                  step_days=args.step)
+    _log(f"\n{len(types)} permit types recorded:")
+    for name in types:
+        _log(f"  {name}")
+    _log(f"\ncache: {cache.stats()}")
+    conn.close()
+    return 0
+
+
+def cmd_fetch(args):
+    conn, cache, source = _build(args)
+
+    if args.since:
+        start = _dt.date.fromisoformat(args.since)
+    else:
+        start = _dt.date.today() - _dt.timedelta(days=args.days)
+    end = _dt.date.fromisoformat(args.until) if args.until else _dt.date.today()
+
+    _log(f"{source.display_name}: permits issued {start} .. {end}")
+    run_id = db.start_run(conn, source.county, start.isoformat(), end.isoformat())
+
+    found = inserted = updated = 0
+    try:
+        records = list(source.list_issued(start, end))
+        found = len(records)
+        _log(f"\n{found} permits in the issued index; fetching detail...")
+
+        for index, record in enumerate(records, 1):
+            if args.limit and index > args.limit:
+                _log(f"stopping at --limit {args.limit}")
+                break
+            values = source.fetch_detail(record.permit_no)
+
+            # The index is the authority on APN; the detail page loads it by
+            # AJAX and so never carries it in the served HTML.
+            if record.apn:
+                values["site_apn"] = record.apn
+            if not values.get("site_address") and record.address:
+                values["site_address"] = record.address
+
+            outcome = db.upsert_permit(conn, source.county, record.permit_no, values)
+            if outcome == "inserted":
+                inserted += 1
+            elif outcome == "updated":
+                updated += 1
+
+            if index % 25 == 0 or index == found:
+                conn.commit()
+                _log(f"  {index}/{found} ({inserted} new, {updated} updated)")
+
+        conn.commit()
+        db.finish_run(conn, run_id, found, inserted, updated, "ok")
+
+    except BlockedError as exc:
+        conn.commit()
+        db.finish_run(conn, run_id, found, inserted, updated, "blocked", str(exc))
+        _log("\nBLOCKED — stopping without attempting to bypass.")
+        _log(f"  {exc}")
+        _log("\nFallback options:")
+        _log("  1. Re-run later; the cache means completed work is not repeated.")
+        _log("  2. Lower --rate-limit (e.g. --rate-limit 3) and retry.")
+        _log("  3. Request the data directly from the county under the")
+        _log("     California Public Records Act (bldgdept@edcgov.us).")
+        conn.close()
+        return 2
+
+    except KeyboardInterrupt:
+        conn.commit()
+        db.finish_run(conn, run_id, found, inserted, updated, "interrupted")
+        _log("\ninterrupted; progress saved")
+        conn.close()
+        return 130
+
+    _log(f"\ndone: {found} found, {inserted} new, {updated} updated")
+    _log(f"cache: {cache.stats()}")
+    conn.close()
+    return 0
+
+
+def cmd_export(args):
+    conn = db.init(args.database)
+
+    issued_from, issued_to = (args.since, args.until)
+    if not issued_from and args.days:
+        issued_from, default_to = export.default_window(args.days)
+        issued_to = issued_to or default_to
+
+    overrides = {
+        "counties": [args.county] if args.county else None,
+        "issued_from": issued_from,
+        "issued_to": issued_to,
+        "keywords": args.keyword,
+        "statuses": args.status,
+        "exclude_types": args.exclude_type,
+        "min_valuation": args.min_valuation,
+    }
+
+    if args.preset:
+        filt = export.Filter.from_preset(args.preset, **overrides)
+    else:
+        filt = export.Filter(type_contains=args.type_contains,
+                             subtype_contains=args.subtype_contains,
+                             **overrides)
+
+    rows = export.query(conn, filt)
+    count = export.write_csv(rows, args.out)
+
+    label = f"preset={args.preset}" if args.preset else "custom filter"
+    _log(f"{count} permits -> {args.out}  ({label}, issued {issued_from or 'any'} .. {issued_to or 'any'})")
+
+    if filt.valuation_skipped:
+        _log(f"note: --min-valuation could not be applied to "
+             f"{filt.valuation_skipped} rows that have no published valuation "
+             f"(El Dorado County does not publish it); those rows were kept.")
+    conn.close()
+    return 0
+
+
+def cmd_stats(args):
+    conn = db.init(args.database)
+    _log("permits by county:")
+    for row in conn.execute(
+        "SELECT county, COUNT(*) n, MIN(issued_date) lo, MAX(issued_date) hi"
+        " FROM permits WHERE issued_date IS NOT NULL GROUP BY county"
+    ):
+        _log(f"  {row['county']:12} {row['n']:6}  issued {row['lo']} .. {row['hi']}")
+
+    _log("\ntop permit types (issued):")
+    for row in conn.execute(
+        "SELECT permit_type, COUNT(*) n FROM permits WHERE issued_date IS NOT NULL"
+        " GROUP BY permit_type ORDER BY n DESC LIMIT 15"
+    ):
+        _log(f"  {row['n']:5}  {row['permit_type']}")
+
+    _log("\nrecent runs:")
+    for row in conn.execute(
+        "SELECT * FROM fetch_runs ORDER BY id DESC LIMIT 5"
+    ):
+        _log(f"  {row['started_at']}  {row['county']:12} {row['status']:11}"
+             f" found={row['found']} new={row['inserted']} upd={row['updated']}")
+
+    raw = conn.execute("SELECT COUNT(*) FROM raw_documents").fetchone()[0]
+    _log(f"\nraw documents stored: {raw}")
+    conn.close()
+    return 0
+
+
+def cmd_presets(args):
+    _log("available export presets:\n")
+    for name, preset in sorted(export.PRESETS.items()):
+        _log(f"  {name:16} {preset.get('description','')}")
+    return 0
+
+
+# -- argument parsing -------------------------------------------------------
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="permit_radar",
+        description="Building-permit lead aggregation for Northern California.",
+    )
+    parser.add_argument("--database", default=os.environ.get("PERMIT_DB", DEFAULT_DB),
+                        help=f"SQLite path (default: {DEFAULT_DB})")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def add_fetch_args(p):
+        p.add_argument("--county", default="el_dorado",
+                       choices=sorted(REGISTRY), help="county to scrape")
+        p.add_argument("--cache-dir", default=DEFAULT_CACHE,
+                       help="raw response cache directory")
+        p.add_argument("--no-cache", action="store_true",
+                       help="bypass the cache and refetch everything")
+        p.add_argument("--rate-limit", type=float, default=1.0,
+                       help="minimum seconds between requests (default: 1.0)")
+
+    p = sub.add_parser("init-db", help="create the SQLite schema")
+    p.set_defaults(func=cmd_init_db)
+
+    p = sub.add_parser("discover-types",
+                       help="learn the permit type names a county uses")
+    add_fetch_args(p)
+    p.add_argument("--lookback", type=int, default=180,
+                   help="days of history to sweep (default: 180)")
+    p.add_argument("--step", type=int, default=3,
+                   help="days between sweeps (default: 3)")
+    p.set_defaults(func=cmd_discover_types)
+
+    p = sub.add_parser("fetch", help="fetch permits issued in a date window")
+    add_fetch_args(p)
+    p.add_argument("--days", type=int, default=30,
+                   help="look back this many days (default: 30)")
+    p.add_argument("--since", help="ISO start date, overrides --days")
+    p.add_argument("--until", help="ISO end date (default: today)")
+    p.add_argument("--limit", type=int,
+                   help="stop after N detail fetches (for smoke tests)")
+    p.set_defaults(func=cmd_fetch)
+
+    p = sub.add_parser("export", help="write a filtered CSV")
+    p.add_argument("--out", default="leads.csv", help="output path")
+    p.add_argument("--county", help="restrict to one county")
+    p.add_argument("--preset", help="trade preset (see the presets command)")
+    p.add_argument("--type-contains", action="append", dest="type_contains",
+                   help="substring match on permit type (repeatable)")
+    p.add_argument("--subtype-contains", action="append", dest="subtype_contains",
+                   help="substring match on permit subtype (repeatable)")
+    p.add_argument("--exclude-type", action="append",
+                   help="drop permits whose type contains this (repeatable)")
+    p.add_argument("--keyword", action="append",
+                   help="match description/notes (repeatable)")
+    p.add_argument("--status", action="append",
+                   help="keep only these statuses (repeatable)")
+    p.add_argument("--min-valuation", type=float,
+                   help="minimum valuation; ignored for counties that do not "
+                        "publish it")
+    p.add_argument("--days", type=int, default=7,
+                   help="issued within this many days (default: 7)")
+    p.add_argument("--since", help="ISO start date, overrides --days")
+    p.add_argument("--until", help="ISO end date")
+    p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("stats", help="show what is in the database")
+    p.set_defaults(func=cmd_stats)
+
+    p = sub.add_parser("presets", help="list export presets")
+    p.set_defaults(func=cmd_presets)
+
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    started = time.time()
+    try:
+        code = args.func(args)
+    except PermitRadarError as exc:
+        _log(f"error: {exc}")
+        return 1
+    _log(f"({time.time() - started:.1f}s)")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
