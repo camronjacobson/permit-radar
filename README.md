@@ -44,6 +44,8 @@ a permit type.
 | `discover-types` | Learn the permit type names a county uses |
 | `fetch` | Pull permits issued in a date window |
 | `export` | Write a filtered CSV |
+| `export-all` | Write one CSV per preset, plus a manifest |
+| `viewer` | Build a shareable self-contained HTML browser |
 | `reparse` | Rebuild permits from stored raw pages, no network |
 | `stats` | Show row counts, top types and recent runs |
 | `presets` | List the trade presets available to `export` |
@@ -94,6 +96,43 @@ permits:
 | new-residential | 44 |
 | commercial | 29 |
 | pool | 26 |
+
+## Viewing and sharing
+
+```bash
+python -m permit_radar viewer --county el_dorado --days 30 --out permit-radar.html
+```
+
+One self-contained HTML file (~270 KB for 785 permits) with the whole window
+in it: search across address, city, permit number, APN and description; filter
+by trade chip and status; sort; and click any permit number through to the
+county's own record. No server, no build step, no network access at runtime —
+it can be emailed, opened from a USB stick, dropped on any static host, or
+published as an Artifact for a shareable link.
+
+The trade chips are computed with the *same* filters that produce the CSVs, so
+the viewer and the delivered files can never disagree about what counts as a
+reroof.
+
+## Automation
+
+`.github/workflows/nightly.yml` runs at 06:00 UTC, which is late evening
+Pacific — after the county has finished issuing for the day.
+
+Each run refreshes the type catalogue, pulls the last 30 days, and writes
+`exports/<date>/` plus a rolling `exports/latest/`. The CSVs are **committed**:
+they are small, diffable and durable, so there is a permanent record of what
+was delivered each week. The SQLite database and response cache live in the
+Actions cache instead, keyed per run with `restore-keys` — if it is ever
+evicted the next run just refetches and rebuilds, so a miss costs ~13 minutes
+rather than any data. Committing a growing binary every night would bloat the
+repo for no benefit.
+
+The viewer HTML is regenerable, so it ships as a downloadable workflow
+artifact rather than being committed nightly.
+
+Re-running the pull is safe and cheap: a second run over the same window was
+820 cache hits, zero network requests, 6 seconds, and zero duplicate rows.
 
 ## Data available per county
 

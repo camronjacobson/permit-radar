@@ -1,0 +1,749 @@
+<title>Permit Radar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Source+Sans+3:wght@400;600&display=swap">
+
+<style>
+  /* Complete light palette on bare :root so the un-stamped (system) state
+     always resolves. Dark redefines tokens only. */
+  :root {
+    --bg:        #E9ECEE;
+    --surface:   #FFFFFF;
+    --surface-2: #F2F5F6;
+    --line:      #D3D9DD;
+    --line-soft: #E3E8EA;
+    --ink:       #14202A;
+    --ink-2:     #4E606D;
+    --ink-3:     #7C8D98;
+    --accent:    #8A6D08;
+    --accent-mark: #E9B824;
+    --st-issued:  #2C6E8F;
+    --st-finaled: #3F7A55;
+    --st-closed:  #6B7C85;
+    --st-expired: #9A4A2F;
+    --st-other:   #6B5E8A;
+    --shadow: 0 1px 2px rgba(20, 32, 42, .06), 0 4px 16px rgba(20, 32, 42, .05);
+    --radius: 3px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:        #101820;
+      --surface:   #17222B;
+      --surface-2: #1D2A34;
+      --line:      #2B3A45;
+      --line-soft: #223039;
+      --ink:       #E7EEF2;
+      --ink-2:     #A0B3BF;
+      --ink-3:     #6F8592;
+      --accent:    #E9B824;
+      --accent-mark: #F2C230;
+      --st-issued:  #6FB4D6;
+      --st-finaled: #7CBF92;
+      --st-closed:  #8B9CA5;
+      --st-expired: #DC8F6E;
+      --st-other:   #A797CC;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 4px 18px rgba(0, 0, 0, .3);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --bg:        #101820;
+    --surface:   #17222B;
+    --surface-2: #1D2A34;
+    --line:      #2B3A45;
+    --line-soft: #223039;
+    --ink:       #E7EEF2;
+    --ink-2:     #A0B3BF;
+    --ink-3:     #6F8592;
+    --accent:    #E9B824;
+    --accent-mark: #F2C230;
+    --st-issued:  #6FB4D6;
+    --st-finaled: #7CBF92;
+    --st-closed:  #8B9CA5;
+    --st-expired: #DC8F6E;
+    --st-other:   #A797CC;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 4px 18px rgba(0, 0, 0, .3);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 28px 24px 64px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  /* ---- masthead ---- */
+
+  .masthead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px 24px;
+    padding-bottom: 18px;
+    border-bottom: 2px solid var(--ink);
+  }
+
+  .wordmark {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  h1 {
+    font-family: "Barlow Condensed", ui-sans-serif, sans-serif;
+    font-weight: 700;
+    font-size: 40px;
+    letter-spacing: .01em;
+    text-transform: uppercase;
+    margin: 0;
+    line-height: 1;
+    text-wrap: balance;
+  }
+
+  .wordmark .rule {
+    flex: 0 0 34px;
+    height: 9px;
+    background: repeating-linear-gradient(
+      -45deg, var(--accent-mark) 0 4px, transparent 4px 8px);
+    border-bottom: 2px solid var(--ink);
+    align-self: center;
+  }
+
+  .masthead-meta {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 12px;
+    color: var(--ink-2);
+    text-align: right;
+    line-height: 1.7;
+  }
+
+  .masthead-meta b { color: var(--ink); font-weight: 500; }
+
+  /* ---- stat row ---- */
+
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 1px;
+    background: var(--line);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+
+  .stat {
+    background: var(--surface);
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .stat .label {
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+  }
+
+  .stat .value {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 26px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -.02em;
+  }
+
+  .stat .sub {
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+
+  /* ---- controls ---- */
+
+  .controls {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    box-shadow: var(--shadow);
+  }
+
+  .control-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+
+  .field-label {
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    flex: 0 0 auto;
+    width: 62px;
+  }
+
+  input[type="search"], select {
+    font-family: inherit;
+    font-size: 14.5px;
+    color: var(--ink);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 8px 11px;
+  }
+
+  input[type="search"] { flex: 1 1 260px; min-width: 200px; }
+
+  input[type="search"]:focus-visible,
+  select:focus-visible,
+  .chip:focus-visible,
+  a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .chip {
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-radius: 100px;
+    padding: 5px 13px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: background .12s ease, border-color .12s ease, color .12s ease;
+  }
+
+  .chip .n {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 11.5px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-3);
+  }
+
+  .chip:hover { border-color: var(--ink-3); color: var(--ink); }
+
+  .chip[aria-pressed="true"] {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--bg);
+  }
+
+  .chip[aria-pressed="true"] .n { color: var(--bg); opacity: .72; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; flex: 1 1 auto; }
+
+  .btn-reset {
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    background: none;
+    border: none;
+    border-bottom: 1px solid var(--accent);
+    color: var(--accent);
+    cursor: pointer;
+    padding: 2px 0;
+  }
+
+  /* ---- results ---- */
+
+  .result-bar {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .result-count {
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+  }
+
+  .result-count em {
+    font-family: "IBM Plex Mono", monospace;
+    font-style: normal;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+  }
+
+  .table-scroll {
+    overflow-x: auto;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+
+  table { border-collapse: collapse; width: 100%; min-width: 940px; }
+
+  thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface-2);
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: .09em;
+    text-transform: uppercase;
+    color: var(--ink-2);
+    text-align: left;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+  }
+
+  tbody td {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--line-soft);
+    vertical-align: top;
+  }
+
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover { background: var(--surface-2); }
+
+  /* Status reads as form before it reads as text. */
+  td.status { padding-left: 0; white-space: nowrap; }
+
+  .status-inner {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    border-left: 3px solid var(--sc, var(--st-other));
+    padding-left: 11px;
+  }
+
+  .status-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--sc, var(--st-other));
+    flex: 0 0 auto;
+  }
+
+  .status-text {
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--sc, var(--st-other));
+  }
+
+  .mono {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  td.permit a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); }
+  td.permit a:hover { border-bottom-color: var(--accent); color: var(--accent); }
+
+  .addr { font-weight: 600; }
+  .addr-sub, .type-sub, .apn {
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+  .apn { font-family: "IBM Plex Mono", monospace; }
+
+  .type-main {
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: .03em;
+    text-transform: uppercase;
+  }
+
+  td.desc {
+    max-width: 380px;
+    font-size: 13.5px;
+    color: var(--ink-2);
+  }
+
+  .empty {
+    padding: 56px 24px;
+    text-align: center;
+    color: var(--ink-2);
+  }
+
+  .empty strong {
+    display: block;
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 21px;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    color: var(--ink);
+    margin-bottom: 6px;
+  }
+
+  footer {
+    font-size: 13px;
+    color: var(--ink-2);
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    justify-content: space-between;
+  }
+
+  footer a { color: var(--accent); }
+
+  .note {
+    font-size: 13px;
+    color: var(--ink-2);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent-mark);
+    border-radius: var(--radius);
+    padding: 11px 14px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
+
+  @media (max-width: 720px) {
+    h1 { font-size: 31px; }
+    .wrap { padding: 20px 14px 48px; }
+    .masthead-meta { text-align: left; }
+    .field-label { width: auto; }
+  }
+</style>
+
+<div class="wrap">
+  <header class="masthead">
+    <div class="wordmark">
+      <h1>Permit Radar</h1>
+      <span class="rule" aria-hidden="true"></span>
+    </div>
+    <div class="masthead-meta">
+      <div><b id="m-county"></b></div>
+      <div>Issued <b id="m-window"></b></div>
+      <div>Generated <b id="m-generated"></b></div>
+    </div>
+  </header>
+
+  <section class="stats" id="stats" aria-label="Summary"></section>
+
+  <section class="controls" aria-label="Filters">
+    <div class="control-row">
+      <label class="field-label" for="q">Search</label>
+      <input type="search" id="q"
+             placeholder="Address, city, permit number, APN, description…">
+      <label class="field-label" for="status" style="width:auto">Status</label>
+      <select id="status"><option value="">All statuses</option></select>
+      <label class="field-label" for="sort" style="width:auto">Sort</label>
+      <select id="sort">
+        <option value="issued-desc">Newest issued</option>
+        <option value="issued-asc">Oldest issued</option>
+        <option value="city">City</option>
+        <option value="type">Permit type</option>
+      </select>
+    </div>
+    <div class="control-row">
+      <span class="field-label">Trade</span>
+      <div class="chips" id="chips"></div>
+      <button class="btn-reset" id="reset" type="button">Clear all</button>
+    </div>
+  </section>
+
+  <div class="result-bar">
+    <div class="result-count"><em id="count">0</em> permits shown</div>
+    <div class="masthead-meta" id="active-filters"></div>
+  </div>
+
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Status</th>
+          <th>Permit</th>
+          <th>Issued</th>
+          <th>Site</th>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>
+      <strong>No permits match</strong>
+      Try clearing a trade filter or widening your search.
+    </div>
+  </div>
+
+  <p class="note" id="gap-note"></p>
+
+  <footer>
+    <span>Source: El Dorado County eTRAKiT public permit portal. Records are
+      public data published by the county.</span>
+    <span id="foot-count"></span>
+  </footer>
+</div>
+
+<script id="permit-data" type="application/json">__DATA__</script>
+<script>
+(function () {
+  "use strict";
+
+  var PAYLOAD = JSON.parse(document.getElementById("permit-data").textContent);
+  var PERMITS = PAYLOAD.permits;
+  var TRADES  = PAYLOAD.trades;
+
+  var STATUS_COLOR = {
+    ISSUED:  "var(--st-issued)",
+    FINALED: "var(--st-finaled)",
+    CLOSED:  "var(--st-closed)",
+    EXPIRED: "var(--st-expired)",
+    VOID:    "var(--st-expired)"
+  };
+
+  var state = { q: "", trades: [], status: "", sort: "issued-desc" };
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;",
+               '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function fmtDate(iso) {
+    if (!iso) { return "—"; }
+    var p = iso.split("-");
+    return p[1] + "/" + p[2] + "/" + p[0].slice(2);
+  }
+
+  // -- header ---------------------------------------------------------------
+
+  $("m-county").textContent    = PAYLOAD.county;
+  $("m-window").textContent    = fmtDate(PAYLOAD.issued_from) + " – " +
+                                 fmtDate(PAYLOAD.issued_to);
+  $("m-generated").textContent = PAYLOAD.generated_at;
+
+  function buildStats() {
+    var cities = {}, issued = 0, thisWeek = 0;
+    var weekAgo = new Date(PAYLOAD.issued_to + "T00:00:00");
+    weekAgo.setDate(weekAgo.getDate() - 7);
+    var cut = weekAgo.toISOString().slice(0, 10);
+
+    PERMITS.forEach(function (p) {
+      if (p.c) { cities[p.c] = (cities[p.c] || 0) + 1; }
+      if (p.st === "ISSUED") { issued++; }
+      if (p.d >= cut) { thisWeek++; }
+    });
+
+    var topCity = Object.keys(cities).sort(function (a, b) {
+      return cities[b] - cities[a];
+    })[0] || "—";
+
+    var items = [
+      { label: "Permits", value: PERMITS.length,
+        sub: "issued in window" },
+      { label: "Last 7 days", value: thisWeek,
+        sub: "newly issued" },
+      { label: "Still open", value: issued,
+        sub: "status ISSUED, work in flight" },
+      { label: "Communities", value: Object.keys(cities).length,
+        sub: "busiest: " + topCity.toLowerCase() },
+      { label: "Trades", value: TRADES.length,
+        sub: "export categories" }
+    ];
+
+    $("stats").innerHTML = items.map(function (it) {
+      return '<div class="stat"><span class="label">' + esc(it.label) +
+             '</span><span class="value">' + it.value +
+             '</span><span class="sub">' + esc(it.sub) + "</span></div>";
+    }).join("");
+  }
+
+  function buildChips() {
+    $("chips").innerHTML = TRADES.map(function (t) {
+      return '<button class="chip" type="button" aria-pressed="false" ' +
+             'data-trade="' + esc(t.slug) + '">' + esc(t.label) +
+             ' <span class="n">' + t.count + "</span></button>";
+    }).join("");
+
+    Array.prototype.forEach.call(
+      $("chips").querySelectorAll(".chip"), function (btn) {
+        btn.addEventListener("click", function () {
+          var slug = btn.dataset.trade;
+          var i = state.trades.indexOf(slug);
+          if (i === -1) { state.trades.push(slug); } else { state.trades.splice(i, 1); }
+          btn.setAttribute("aria-pressed", i === -1 ? "true" : "false");
+          render();
+        });
+      });
+  }
+
+  function buildStatusOptions() {
+    var seen = {};
+    PERMITS.forEach(function (p) { if (p.st) { seen[p.st] = 1; } });
+    Object.keys(seen).sort().forEach(function (s) {
+      var o = document.createElement("option");
+      o.value = s; o.textContent = s;
+      $("status").appendChild(o);
+    });
+  }
+
+  // -- filtering ------------------------------------------------------------
+
+  function matches(p) {
+    if (state.status && p.st !== state.status) { return false; }
+
+    if (state.trades.length) {
+      var hit = false;
+      for (var i = 0; i < state.trades.length; i++) {
+        if (p.tr.indexOf(state.trades[i]) !== -1) { hit = true; break; }
+      }
+      if (!hit) { return false; }
+    }
+
+    if (state.q) {
+      var hay = (p.n + " " + p.a + " " + p.c + " " + p.z + " " + p.apn + " " +
+                 p.t + " " + p.s + " " + p.desc).toLowerCase();
+      var terms = state.q.toLowerCase().split(/\s+/);
+      for (var j = 0; j < terms.length; j++) {
+        if (terms[j] && hay.indexOf(terms[j]) === -1) { return false; }
+      }
+    }
+    return true;
+  }
+
+  function sorted(list) {
+    var out = list.slice();
+    if (state.sort === "issued-asc") {
+      out.sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
+    } else if (state.sort === "city") {
+      out.sort(function (a, b) {
+        return (a.c || "").localeCompare(b.c || "") ||
+               (b.d || "").localeCompare(a.d || "");
+      });
+    } else if (state.sort === "type") {
+      out.sort(function (a, b) {
+        return (a.t || "").localeCompare(b.t || "") ||
+               (a.s || "").localeCompare(b.s || "");
+      });
+    } else {
+      out.sort(function (a, b) { return a.d < b.d ? 1 : a.d > b.d ? -1 : 0; });
+    }
+    return out;
+  }
+
+  function rowHtml(p) {
+    var color = STATUS_COLOR[p.st] || "var(--st-other)";
+    var site = '<div class="addr">' + esc(p.a || "—") + "</div>" +
+               '<div class="addr-sub">' + esc(p.c || "") +
+               (p.z ? " " + esc(p.z) : "") + "</div>" +
+               (p.apn ? '<div class="apn">APN ' + esc(p.apn) + "</div>" : "");
+
+    return '<tr>' +
+      '<td class="status" style="--sc:' + color + '"><span class="status-inner">' +
+        '<span class="status-dot"></span><span class="status-text">' +
+        esc(p.st || "—") + "</span></span></td>" +
+      '<td class="permit mono"><a href="' + esc(p.u) +
+        '" target="_blank" rel="noopener noreferrer">' + esc(p.n) + "</a></td>" +
+      '<td class="mono">' + fmtDate(p.d) + "</td>" +
+      "<td>" + site + "</td>" +
+      '<td><div class="type-main">' + esc(p.t) + "</div>" +
+        '<div class="type-sub">' + esc(p.s) + "</div></td>" +
+      '<td class="desc">' + esc(p.desc || "—") + "</td>" +
+    "</tr>";
+  }
+
+  function render() {
+    var list = sorted(PERMITS.filter(matches));
+    $("count").textContent = list.length;
+    $("rows").innerHTML = list.map(rowHtml).join("");
+    $("empty").hidden = list.length !== 0;
+
+    var bits = [];
+    if (state.trades.length) {
+      bits.push(state.trades.map(function (s) {
+        var t = TRADES.filter(function (x) { return x.slug === s; })[0];
+        return t ? t.label : s;
+      }).join(" + "));
+    }
+    if (state.status) { bits.push(state.status); }
+    if (state.q) { bits.push('"' + state.q + '"'); }
+    $("active-filters").textContent = bits.length ? bits.join("  ·  ")
+                                                  : "no filters applied";
+    $("foot-count").textContent = list.length + " of " + PERMITS.length +
+                                  " permits shown";
+  }
+
+  // -- wiring ---------------------------------------------------------------
+
+  var timer = null;
+  $("q").addEventListener("input", function (e) {
+    clearTimeout(timer);
+    var v = e.target.value;
+    timer = setTimeout(function () { state.q = v.trim(); render(); }, 130);
+  });
+
+  $("status").addEventListener("change", function (e) {
+    state.status = e.target.value; render();
+  });
+
+  $("sort").addEventListener("change", function (e) {
+    state.sort = e.target.value; render();
+  });
+
+  $("reset").addEventListener("click", function () {
+    state = { q: "", trades: [], status: "", sort: state.sort };
+    $("q").value = ""; $("status").value = "";
+    Array.prototype.forEach.call(
+      $("chips").querySelectorAll(".chip"), function (b) {
+        b.setAttribute("aria-pressed", "false");
+      });
+    render();
+  });
+
+  $("gap-note").textContent = PAYLOAD.note;
+
+  buildStats();
+  buildChips();
+  buildStatusOptions();
+  render();
+})();
+</script>

@@ -217,6 +217,92 @@ def cmd_export_all(args):
     return 0
 
 
+def cmd_viewer(args):
+    """Build a single self-contained HTML file for browsing and sharing.
+
+    Everything is inlined, so the file can be emailed, dropped on a static
+    host, or published as an Artifact without a server or a build step.
+    """
+    import json
+
+    conn = db.init(args.database)
+    issued_from, issued_to = export.default_window(args.days)
+
+    base = export.Filter(
+        counties=[args.county] if args.county else None,
+        issued_from=issued_from, issued_to=issued_to,
+    )
+    rows = export.query(conn, base)
+
+    # Tag each permit with the trade presets it belongs to, reusing the exact
+    # filters the CSVs use so the viewer and the delivered files never disagree.
+    preset_filters = {name: export.Filter.from_preset(name)
+                      for name in export.PRESETS}
+
+    permits, counts = [], {name: 0 for name in export.PRESETS}
+    for row in rows:
+        trades = [name for name, filt in preset_filters.items()
+                  if filt.matches(row)]
+        for name in trades:
+            counts[name] += 1
+        permits.append({
+            "n": row["permit_no"],
+            "d": row["issued_date"] or "",
+            "t": row["permit_type"] or "",
+            "s": row["permit_subtype"] or "",
+            "st": row["status"] or "",
+            "a": row["site_address"] or "",
+            "c": row["site_city"] or "",
+            "z": row["site_zip"] or "",
+            "apn": row["site_apn"] or "",
+            "desc": (row["description"] or "")[:240],
+            "u": row["source_url"] or "",
+            "tr": trades,
+        })
+
+    counties = sorted({row["county"] for row in rows})
+    display = ", ".join(
+        REGISTRY[c].display_name if c in REGISTRY else c for c in counties
+    ) or "No county data"
+
+    payload = {
+        "county": display,
+        "issued_from": issued_from,
+        "issued_to": issued_to,
+        "generated_at": _dt.datetime.now().strftime("%d %b %Y, %H:%M"),
+        "note": (
+            "Valuation and contractor/CSLB fields are blank for El Dorado "
+            "County: its public portal does not publish them to anonymous "
+            "users. Every other field comes straight from the county record "
+            "linked on each row."
+        ),
+        "trades": [
+            {"slug": name,
+             "label": name.replace("-", " "),
+             "count": counts[name]}
+            for name in sorted(export.PRESETS, key=lambda n: -counts[n])
+        ],
+        "permits": permits,
+    }
+
+    template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "viewer_template.html")
+    with open(template_path, encoding="utf-8") as handle:
+        template = handle.read()
+
+    # Guard the closing-tag sequence so the JSON cannot break out of <script>.
+    blob = json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")
+    html = template.replace("__DATA__", blob)
+
+    with open(args.out, "w", encoding="utf-8") as handle:
+        handle.write(html)
+
+    size = os.path.getsize(args.out) / 1024
+    _log(f"{len(permits)} permits -> {args.out} ({size:.0f} KB, self-contained)")
+    conn.close()
+    return 0
+
+
 def cmd_reparse(args):
     """Rebuild normalised permits from stored raw pages, with no network use.
 
@@ -360,6 +446,14 @@ def build_parser():
     p.add_argument("--since", help="ISO start date, overrides --days")
     p.add_argument("--until", help="ISO end date")
     p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("viewer",
+                       help="build a shareable self-contained HTML browser")
+    p.add_argument("--out", default="permit-radar.html", help="output path")
+    p.add_argument("--county", help="restrict to one county")
+    p.add_argument("--days", type=int, default=30,
+                   help="issued within this many days (default: 30)")
+    p.set_defaults(func=cmd_viewer)
 
     p = sub.add_parser("export-all",
                        help="write one CSV per preset (used by the nightly job)")

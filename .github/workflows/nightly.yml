@@ -69,6 +69,13 @@ jobs:
           python -m permit_radar export-all --county el_dorado --days 30 \
             --outdir exports/latest
 
+      - name: Build shareable viewer
+        # Regenerable and 271 KB, so it ships as a workflow artifact rather
+        # than being committed nightly.
+        run: |
+          python -m permit_radar viewer --county el_dorado --days 30 \
+            --out exports/latest/permit-radar.html
+
       - name: Summary
         run: |
           python -m permit_radar stats >> "$GITHUB_STEP_SUMMARY" 2>&1 || true

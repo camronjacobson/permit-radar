@@ -6,8 +6,13 @@ cache/
 *.log
 
 # Ad-hoc CSVs at the repo root are scratch output.
-# The nightly job's deliverables live in exports/ and ARE committed.
+# The nightly job's CSV deliverables live in exports/ and ARE committed.
 /*.csv
+
+# Generated viewer: 271 KB of regenerable HTML. Rebuild with `viewer`;
+# the nightly job ships it as a workflow artifact instead of committing it.
+permit-radar.html
+exports/**/permit-radar.html
 
 # Python
 __pycache__/
