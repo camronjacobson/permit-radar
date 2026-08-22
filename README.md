@@ -67,10 +67,33 @@ python -m permit_radar export --preset new-residential --days 30 --out newbuild.
 python -m permit_radar export --type-contains SOLAR --keyword battery --out ess.csv
 ```
 
-Presets: `reroof`, `solar`, `new-residential`, `remodel`, `pool`, `mechanical`,
-`electrical`, `plumbing`, `commercial`. Anything a preset does can also be
-expressed with `--type-contains`, `--subtype-contains`, `--keyword`,
+Presets: `reroof`, `solar`, `new-residential`, `remodel`,
+`accessory-structure`, `pool`, `mechanical`, `electrical`, `plumbing`,
+`commercial`. Anything a preset does can also be expressed with
+`--type-contains`, `--subtype-contains`, `--any-contains`, `--keyword`,
 `--exclude-type` and `--status`, all repeatable.
+
+`--type-contains` and `--subtype-contains` are **AND-ed**; `--any-contains`
+matches either column. That distinction is what separates a usable remodel
+list from a dump of every residential permit in the county: most trades are
+identifiable from the permit type alone, but the two generic buckets
+(`RESIDENTIAL`, `COMMERCIAL`) only name the actual job in the subtype.
+
+Typical yields for El Dorado County over a 30-day window, out of ~785 issued
+permits:
+
+| Preset | Permits |
+|---|---|
+| electrical | 139 |
+| mechanical | 128 |
+| solar | 123 |
+| reroof | 111 |
+| plumbing | 96 |
+| remodel | 70 |
+| accessory-structure | 45 |
+| new-residential | 44 |
+| commercial | 29 |
+| pool | 26 |
 
 ## Data available per county
 

@@ -44,27 +44,49 @@ EXPORT_COLUMNS = (
     "source_url",
 )
 
-# Trade presets. Keys are matched case-insensitively as substrings against
-# permit type and subtype unless the entry says otherwise.
+# Trade presets, tuned against El Dorado County's actual type/subtype
+# taxonomy. Matching is case-insensitive substring.
+#
+# The distinction that matters: ``type_contains`` and ``subtype_contains`` are
+# AND-ed, while ``any_contains`` matches either column. Most trades live in the
+# permit *type* ("ONLINE RESIDENTIAL SOLAR"), but the two big generic buckets,
+# RESIDENTIAL and COMMERCIAL, only reveal the actual job in the subtype, which
+# is why those presets constrain both columns and exclude the trade-specific
+# types that would otherwise flood the result.
 PRESETS = {
     "reroof": {
+        # Type-only: the subtype of a solar permit is often
+        # "ROOF MOUNT PV", which is not a roofing job.
         "type_contains": ["ROOF"],
         "description": "Reroofs and roof replacements",
     },
     "solar": {
-        "type_contains": ["SOLAR", "PV"],
-        "subtype_contains": ["PV", "SOLAR", "ESS"],
+        "any_contains": ["SOLAR", "PV", "ENERGY STORAGE", "RES ESS"],
+        # "ESS" alone is a substring of "ACCESSORY"; keep the longer tokens.
+        "exclude_types": ["THERMAL"],
         "description": "Solar PV and battery storage",
     },
     "new-residential": {
         "type_contains": ["RESIDENTIAL"],
-        "subtype_contains": ["SINGLE FAMILY", "SFD", "NEW", "ADU"],
-        "description": "New single-family, SFD and ADU construction",
+        "subtype_contains": ["SINGLE FAMILY", "SFD", "ADU", "DWELLING",
+                             "MANUFACTURED"],
+        "exclude_types": ["DEMOLITION"],
+        "description": "New single-family, SFD, ADU and manufactured homes",
     },
     "remodel": {
         "type_contains": ["RESIDENTIAL", "COMMERCIAL"],
-        "subtype_contains": ["ALTERATION", "REPAIR", "REMODEL", "ADDITION"],
-        "description": "Alterations, repairs, remodels and additions",
+        "subtype_contains": ["ALTERATION", "REPAIR", "REMODEL", "ADDITION",
+                             "TENANT IMPROVEMENT", "CONVERT"],
+        # Without these, every online water-heater and service-panel swap
+        # arrives labelled "ALTERATION/REPAIR".
+        "exclude_types": ["PLUMBING", "ELECTRICAL", "MECHANICAL", "ROOF",
+                          "SOLAR", "POOL", "GRADING", "DEMOLITION",
+                          "ACCESSORY"],
+        "description": "Remodels, additions, tenant improvements",
+    },
+    "accessory-structure": {
+        "type_contains": ["ACCESSORY STRUCTURE"],
+        "description": "Decks, patio covers, garages, sheds, retaining walls",
     },
     "pool": {
         "type_contains": ["POOL", "SPA"],
@@ -76,7 +98,7 @@ PRESETS = {
     },
     "electrical": {
         "type_contains": ["ELECTRICAL"],
-        "description": "Electrical, service panels and ESS",
+        "description": "Electrical, service panels, EV charging, storage",
     },
     "plumbing": {
         "type_contains": ["PLUMBING"],
@@ -93,14 +115,15 @@ class Filter:
     """A declarative permit filter, assembled from CLI arguments or a preset."""
 
     def __init__(self, counties=None, issued_from=None, issued_to=None,
-                 type_contains=None, subtype_contains=None, exclude_types=None,
-                 keywords=None, statuses=None, min_valuation=None,
-                 require_issued=True):
+                 type_contains=None, subtype_contains=None, any_contains=None,
+                 exclude_types=None, keywords=None, statuses=None,
+                 min_valuation=None, require_issued=True):
         self.counties = [c.lower() for c in (counties or [])]
         self.issued_from = issued_from
         self.issued_to = issued_to
         self.type_contains = [t.upper() for t in (type_contains or [])]
         self.subtype_contains = [t.upper() for t in (subtype_contains or [])]
+        self.any_contains = [t.upper() for t in (any_contains or [])]
         self.exclude_types = [t.upper() for t in (exclude_types or [])]
         self.keywords = [k.lower() for k in (keywords or [])]
         self.statuses = [s.upper() for s in (statuses or [])]
@@ -119,8 +142,18 @@ class Filter:
         params = {
             "type_contains": list(preset.get("type_contains", [])),
             "subtype_contains": list(preset.get("subtype_contains", [])),
+            "any_contains": list(preset.get("any_contains", [])),
+            "exclude_types": list(preset.get("exclude_types", [])),
         }
-        params.update({k: v for k, v in overrides.items() if v})
+        for key, value in overrides.items():
+            if not value:
+                continue
+            # A caller's --exclude-type adds to the preset's own exclusions
+            # rather than replacing them.
+            if key == "exclude_types":
+                params["exclude_types"] = params["exclude_types"] + list(value)
+            else:
+                params[key] = value
         return cls(**params)
 
     def matches(self, row):
@@ -145,14 +178,18 @@ class Filter:
         if any(bad in ptype for bad in self.exclude_types):
             return False
 
-        # Type and subtype are OR'd together: a preset may identify its trade
-        # through either column, since counties are inconsistent about which
-        # one carries the useful word.
-        if self.type_contains or self.subtype_contains:
-            hit = any(t in ptype for t in self.type_contains) or \
-                  any(s in psub for s in self.subtype_contains)
-            if not hit:
-                return False
+        # Each constraint that was supplied must hold. type_contains and
+        # subtype_contains are therefore AND-ed: "RESIDENTIAL" in the type AND
+        # "ADDITION" in the subtype means an actual remodel, whereas OR-ing
+        # them would return every residential permit in the county.
+        if self.any_contains and not any(
+            t in ptype or t in psub for t in self.any_contains
+        ):
+            return False
+        if self.type_contains and not any(t in ptype for t in self.type_contains):
+            return False
+        if self.subtype_contains and not any(s in psub for s in self.subtype_contains):
+            return False
 
         if self.keywords:
             haystack = " ".join(filter(None, (

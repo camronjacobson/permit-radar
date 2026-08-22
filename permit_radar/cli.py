@@ -152,6 +152,7 @@ def cmd_export(args):
     else:
         filt = export.Filter(type_contains=args.type_contains,
                              subtype_contains=args.subtype_contains,
+                             any_contains=args.any_contains,
                              **overrides)
 
     rows = export.query(conn, filt)
@@ -293,7 +294,10 @@ def build_parser():
     p.add_argument("--type-contains", action="append", dest="type_contains",
                    help="substring match on permit type (repeatable)")
     p.add_argument("--subtype-contains", action="append", dest="subtype_contains",
-                   help="substring match on permit subtype (repeatable)")
+                   help="substring match on permit subtype (repeatable). "
+                        "AND-ed with --type-contains when both are given")
+    p.add_argument("--any-contains", action="append", dest="any_contains",
+                   help="substring match on type OR subtype (repeatable)")
     p.add_argument("--exclude-type", action="append",
                    help="drop permits whose type contains this (repeatable)")
     p.add_argument("--keyword", action="append",

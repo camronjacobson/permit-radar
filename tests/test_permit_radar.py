@@ -183,13 +183,47 @@ class Filters(unittest.TestCase):
         self.assertFalse(filt.matches(_row(issued_date="2026-07-31")))
         self.assertFalse(filt.matches(_row(issued_date="2026-09-01")))
 
-    def test_type_or_subtype_match(self):
-        filt = export.Filter(type_contains=["ROOF"], subtype_contains=["SHINGLE"])
-        self.assertTrue(filt.matches(_row(permit_type="ROOF REPLACEMENT")))
+    def test_type_and_subtype_are_anded(self):
+        """OR-ing these would return every residential permit in the county."""
+        filt = export.Filter(type_contains=["RESIDENTIAL"],
+                             subtype_contains=["ADDITION"])
         self.assertTrue(filt.matches(_row(permit_type="RESIDENTIAL",
-                                          permit_subtype="SHINGLE TEAROFF")))
+                                          permit_subtype="ADDITION")))
+        self.assertFalse(filt.matches(_row(permit_type="RESIDENTIAL",
+                                           permit_subtype="SINGLE FAMILY")))
+        self.assertFalse(filt.matches(_row(permit_type="COMMERCIAL",
+                                           permit_subtype="ADDITION")))
+
+    def test_any_contains_matches_either_column(self):
+        filt = export.Filter(any_contains=["SOLAR"])
+        self.assertTrue(filt.matches(_row(permit_type="RESIDENTIAL SOLAR",
+                                          permit_subtype="ROOF MOUNT")))
+        self.assertTrue(filt.matches(_row(permit_type="ONLINE RESIDENTIAL PLUMBING",
+                                          permit_subtype="ONLINE THERMAL SOLAR")))
         self.assertFalse(filt.matches(_row(permit_type="RESIDENTIAL POOL SPA",
-                                           permit_subtype="POOL")))
+                                           permit_subtype="POOL IN-GROUND")))
+
+    def test_reroof_preset_excludes_solar_roof_mounts(self):
+        """A solar permit's subtype is often ROOF MOUNT PV; it is not roofing."""
+        filt = export.Filter.from_preset("reroof")
+        self.assertTrue(filt.matches(_row(permit_type="ROOF REPLACEMENT",
+                                          permit_subtype="REMOVE AND REPLACE")))
+        self.assertFalse(filt.matches(_row(permit_type="COMMERCIAL SOLAR",
+                                           permit_subtype="PHOTOVOLTAIC ROOF MOUNT")))
+
+    def test_remodel_preset_excludes_trade_repairs(self):
+        """Online water-heater swaps are also labelled ALTERATION/REPAIR."""
+        filt = export.Filter.from_preset("remodel")
+        self.assertTrue(filt.matches(_row(permit_type="RESIDENTIAL",
+                                          permit_subtype="ALTERATION/REPAIR")))
+        self.assertFalse(filt.matches(
+            _row(permit_type="ONLINE RESIDENTIAL PLUMBING",
+                 permit_subtype="ONLINE ALTERATION/REPAIR")))
+
+    def test_preset_exclusions_survive_a_cli_override(self):
+        filt = export.Filter.from_preset("remodel", exclude_types=["COMMERCIAL"])
+        self.assertIn("PLUMBING", filt.exclude_types)
+        self.assertIn("COMMERCIAL", filt.exclude_types)
 
     def test_exclude_type_wins(self):
         filt = export.Filter(type_contains=["RESIDENTIAL"],
