@@ -73,6 +73,10 @@ CREATE TABLE IF NOT EXISTS permits (
     cslb_license      TEXT,
 
     source_url        TEXT,
+    -- How complete the row is: 'detail' = read from the permit's own page;
+    -- 'index' = only what the public issued-permits list gives (number,
+    -- type, issue date, address, APN). See README, "Detail pages".
+    data_level        TEXT,
     first_seen_at     TEXT NOT NULL,
     updated_at        TEXT NOT NULL
 );
@@ -112,6 +116,7 @@ PERMIT_FIELDS = (
     "subdivision", "tract", "block", "lot", "section_twp_rng",
     "lot_sq_ft", "total_sq_ft",
     "valuation", "contractor_name", "cslb_license", "source_url",
+    "data_level",
 )
 
 
@@ -130,8 +135,24 @@ def connect(path):
 def init(path):
     conn = connect(path)
     conn.executescript(SCHEMA)
+    _migrate(conn)
     conn.commit()
     return conn
+
+
+def _migrate(conn):
+    """Bring a database made by an older version up to the current schema.
+
+    Adds ``data_level`` to databases created before Nov 2026. Rows that have a
+    subtype were read from a detail page; the rest only came from the index.
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(permits)")}
+    if "data_level" not in columns:
+        conn.execute("ALTER TABLE permits ADD COLUMN data_level TEXT")
+        conn.execute(
+            "UPDATE permits SET data_level = CASE WHEN COALESCE(permit_subtype,'') <> ''"
+            " THEN 'detail' ELSE 'index' END"
+        )
 
 
 def store_raw(conn, county, kind, url, content, request_body=None):
@@ -187,6 +208,10 @@ def upsert_permit(conn, county, permit_no, values):
     for field in PERMIT_FIELDS:
         new = values.get(field)
         if new in (None, ""):
+            continue
+        # Never downgrade: an index-only refetch must not relabel a row that
+        # already has full detail.
+        if field == "data_level" and row[field] == "detail":
             continue
         if row[field] != new:
             changes[field] = new

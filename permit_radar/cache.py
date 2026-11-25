@@ -88,5 +88,12 @@ class Cache:
             json.dump(payload, handle)
         os.replace(tmp, path)
 
+    def delete(self, key):
+        """Forget one entry, e.g. a login screen that must not be replayed."""
+        try:
+            os.remove(self._path(key))
+        except FileNotFoundError:
+            pass
+
     def stats(self):
         return {"hits": self.hits, "misses": self.misses, "root": self.root}

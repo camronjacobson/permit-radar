@@ -15,7 +15,7 @@ import time
 
 from . import db, export
 from .cache import Cache
-from .errors import BlockedError, PermitRadarError
+from .errors import BlockedError, DetailUnavailableError, PermitRadarError
 from .http_client import Session
 from .sources import REGISTRY, get_source
 
@@ -72,16 +72,35 @@ def cmd_fetch(args):
     run_id = db.start_run(conn, source.county, start.isoformat(), end.isoformat())
 
     found = inserted = updated = 0
+    # Detail pages give the full record but may need a login (El Dorado,
+    # since Nov 2026). We try them unless told not to, and fall back to
+    # index-only the first time a login screen comes back.
+    want_detail = not args.index_only
     try:
         records = list(source.list_issued(start, end))
         found = len(records)
-        _log(f"\n{found} permits in the issued index; fetching detail...")
+        _log(f"\n{found} permits in the issued index; "
+             f"{'fetching detail' if want_detail else 'saving index fields only'}...")
 
         for index, record in enumerate(records, 1):
             if args.limit and index > args.limit:
                 _log(f"stopping at --limit {args.limit}")
                 break
-            values = source.fetch_detail(record.permit_no)
+
+            values = None
+            if want_detail:
+                try:
+                    values = source.fetch_detail(record.permit_no)
+                except DetailUnavailableError as exc:
+                    want_detail = False
+                    _log(f"\nNOTE: {exc}")
+                    _log("Switching to index-only mode for the rest of this run: "
+                         "permit number, type, issue date, address and APN are "
+                         "still saved. No login is attempted.\n")
+
+            if values is None:
+                values = record.index_values(
+                    source_url=source.detail_url(record.permit_no))
 
             # The index is the authority on APN; the detail page loads it by
             # AJAX and so never carries it in the served HTML.
@@ -89,6 +108,10 @@ def cmd_fetch(args):
                 values["site_apn"] = record.apn
             if not values.get("site_address") and record.address:
                 values["site_address"] = record.address
+            if not values.get("issued_date") and record.issued_date:
+                values["issued_date"] = record.issued_date
+            if not values.get("permit_type") and record.permit_type:
+                values["permit_type"] = record.permit_type
 
             outcome = db.upsert_permit(conn, source.county, record.permit_no, values)
             if outcome == "inserted":
@@ -101,7 +124,8 @@ def cmd_fetch(args):
                 _log(f"  {index}/{found} ({inserted} new, {updated} updated)")
 
         conn.commit()
-        db.finish_run(conn, run_id, found, inserted, updated, "ok")
+        db.finish_run(conn, run_id, found, inserted, updated, "ok",
+                      None if want_detail else "index-only")
 
     except BlockedError as exc:
         conn.commit()
@@ -273,8 +297,9 @@ def cmd_viewer(args):
         "note": (
             "Valuation and contractor/CSLB fields are blank for El Dorado "
             "County: its public portal does not publish them to anonymous "
-            "users. Every other field comes straight from the county record "
-            "linked on each row."
+            "users. Since November 2026 the county's permit pages also need "
+            "a login, so newer permits show only number, type, issue date, "
+            "address and APN (no subtype, status or description)."
         ),
         "trades": [
             {"slug": name,
@@ -320,14 +345,24 @@ def cmd_reparse(args):
     ).fetchall()
     _log(f"re-parsing {len(rows)} stored detail pages for {source.display_name}...")
 
+    # Reparse repairs permits we already collected; it never adds new ones.
+    # (Some stored pages were fetched for other reasons, e.g. to look up a
+    # permit type name, and are not part of any issued-permits window.)
+    known = {r[0] for r in conn.execute(
+        "SELECT permit_no FROM permits WHERE county=?", (args.county,))}
+
     updated = unchanged = skipped = 0
     for index, row in enumerate(rows, 1):
         html_text = db.read_raw(row)
         permit_no = row["url"].rsplit("activityNo=", 1)[-1].strip()
-        if not permit_no:
+        if not permit_no or permit_no not in known:
             skipped += 1
             continue
-        values = source.parse_detail(html_text, url=row["url"])
+        try:
+            values = source.parse_detail(html_text, url=row["url"])
+        except DetailUnavailableError:
+            skipped += 1
+            continue
         outcome = db.upsert_permit(conn, args.county, permit_no, values)
         if outcome == "unchanged":
             unchanged += 1
@@ -351,6 +386,13 @@ def cmd_stats(args):
     ):
         _log(f"  {row['county']:12} {row['n']:6}  issued {row['lo']} .. {row['hi']}")
 
+    _log("\nhow complete the rows are (detail = full page, index = basics only):")
+    for row in conn.execute(
+        "SELECT county, COALESCE(data_level,'?') lvl, COUNT(*) n FROM permits"
+        " GROUP BY county, lvl ORDER BY county, lvl"
+    ):
+        _log(f"  {row['county']:12} {row['lvl']:7} {row['n']:6}")
+
     _log("\ntop permit types (issued):")
     for row in conn.execute(
         "SELECT permit_type, COUNT(*) n FROM permits WHERE issued_date IS NOT NULL"
@@ -363,7 +405,8 @@ def cmd_stats(args):
         "SELECT * FROM fetch_runs ORDER BY id DESC LIMIT 5"
     ):
         _log(f"  {row['started_at']}  {row['county']:12} {row['status']:11}"
-             f" found={row['found']} new={row['inserted']} upd={row['updated']}")
+             f" found={row['found']} new={row['inserted']} upd={row['updated']}"
+             f"  {row['detail'] or ''}")
 
     raw = conn.execute("SELECT COUNT(*) FROM raw_documents").fetchone()[0]
     _log(f"\nraw documents stored: {raw}")
@@ -419,6 +462,9 @@ def build_parser():
     p.add_argument("--until", help="ISO end date (default: today)")
     p.add_argument("--limit", type=int,
                    help="stop after N detail fetches (for smoke tests)")
+    p.add_argument("--index-only", action="store_true",
+                   help="skip detail pages; save only what the public "
+                        "issued-permits index provides")
     p.set_defaults(func=cmd_fetch)
 
     p = sub.add_parser("export", help="write a filtered CSV")

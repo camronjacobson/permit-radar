@@ -141,6 +141,13 @@ class Session:
             "POST", url, body=json_body.encode(), headers=headers, cache=cache
         )
 
+    def forget(self, method, url, body=None):
+        """Drop a cached response so a bad page is never served again."""
+        if self.cache is not None:
+            if isinstance(body, str):
+                body = body.encode()
+            self.cache.delete(self.cache.key(method, url, body))
+
     # -- engine -------------------------------------------------------------
 
     def _request(self, method, url, body=None, headers=None, cache=True):

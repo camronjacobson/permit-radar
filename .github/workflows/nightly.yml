@@ -10,7 +10,7 @@ on:
       days:
         description: "Days of issued permits to pull"
         required: false
-        default: "30"
+        default: "7"
 
 # Never let two runs scrape the county at the same time.
 concurrency:
@@ -52,15 +52,19 @@ jobs:
       - name: Initialise database
         run: python -m permit_radar init-db
 
-      - name: Refresh permit type catalogue
-        # Short lookback: this only needs to catch newly introduced types.
-        run: python -m permit_radar discover-types --county el_dorado --lookback 14
+      # No "discover-types" step: since Nov 2026 the county's HTML search
+      # needs a login, so it finds nothing. The 35 known permit types are
+      # built into the code (KNOWN_TYPES in sources/el_dorado.py).
 
       - name: Fetch issued permits
+        # 7 days, not 30: every permit type with activity costs one request
+        # per day (that is how each permit gets its exact issue date), and
+        # the database already holds everything older. A week of overlap
+        # catches permits the county records a few days late.
         run: |
           python -m permit_radar fetch \
             --county el_dorado \
-            --days "${{ github.event.inputs.days || '30' }}"
+            --days "${{ github.event.inputs.days || '7' }}"
 
       - name: Build CSV exports
         run: |

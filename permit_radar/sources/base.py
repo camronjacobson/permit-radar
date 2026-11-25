@@ -18,14 +18,32 @@ class IssuedRecord:
     fetching. ``extra`` carries whatever the index gave us for free.
     """
 
-    __slots__ = ("permit_no", "address", "apn", "permit_type", "extra")
+    __slots__ = ("permit_no", "address", "apn", "permit_type", "issued_date",
+                 "extra")
 
-    def __init__(self, permit_no, address=None, apn=None, permit_type=None, extra=None):
+    def __init__(self, permit_no, address=None, apn=None, permit_type=None,
+                 issued_date=None, extra=None):
         self.permit_no = permit_no
         self.address = address
         self.apn = apn
         self.permit_type = permit_type
+        # ISO date (YYYY-MM-DD) when the index can pin it to a single day.
+        self.issued_date = issued_date
         self.extra = extra or {}
+
+    def index_values(self, source_url=None):
+        """The permit fields this index record can fill on its own.
+
+        Used when the detail page is unavailable ("index-only" mode).
+        """
+        return {
+            "permit_type": self.permit_type,
+            "issued_date": self.issued_date,
+            "site_address": self.address,
+            "site_apn": self.apn,
+            "source_url": source_url,
+            "data_level": "index",
+        }
 
     def __repr__(self):
         return f"<IssuedRecord {self.permit_no} {self.permit_type or ''}>"
@@ -57,6 +75,10 @@ class Source:
     def fetch_detail(self, permit_no):
         """Fetch and parse one permit. Returns a dict keyed by db.PERMIT_FIELDS."""
         raise NotImplementedError
+
+    def detail_url(self, permit_no):
+        """Link to the permit on the county's own site, if there is one."""
+        return None
 
     # -- helpers ------------------------------------------------------------
 

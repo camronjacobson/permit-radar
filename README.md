@@ -4,6 +4,13 @@ Weekly building-permit lead lists for Northern California, built from county
 permit portals. Currently covers **El Dorado County, CA**; the source layer is
 structured so Placer County (Accela) drops in as one additional module.
 
+> **Status, 24 Nov 2026.** El Dorado County now shows a login screen instead
+> of each permit's detail page. Permit Radar does not log in. It keeps
+> collecting what is still public (permit number, type, exact issue date,
+> address, parcel number) and marks those rows as `index` so nobody mistakes
+> them for complete records. See [Detail pages and the login
+> wall](#detail-pages-and-the-login-wall).
+
 ## What it does
 
 1. Asks each county which permits were **issued** in a date window.
@@ -17,24 +24,21 @@ Python 3.9+. **No third-party packages.** The scraper is written against the
 standard library only, so there is nothing to `pip install` and the GitHub
 Actions job needs no dependency step.
 
-> **Note on this machine:** the Python at `C:\Python313\python.exe` is missing
-> its `Lib` directory (it lives at
-> `%LOCALAPPDATA%\Programs\Python\Python313`), which is why `python -m pip`
-> reports "No module named pip". Nothing here needs pip, so the scraper runs
-> fine as-is. To repair pip generally, set
-> `PYTHONHOME=%LOCALAPPDATA%\Programs\Python\Python313`.
+Tested with Python 3.14 on Windows. To run the tests:
+`python -m unittest discover -s tests`.
 
 ## Quick start
 
 ```bash
 python -m permit_radar init-db
-python -m permit_radar discover-types --county el_dorado
 python -m permit_radar fetch --county el_dorado --days 30
 python -m permit_radar export --preset reroof --days 7 --out reroofs.csv
+python -m permit_radar stats
 ```
 
-`discover-types` only needs re-running every month or so, when the county adds
-a permit type.
+The 35 El Dorado permit types are built into the code, so a brand-new
+database works without any setup step. (`discover-types` used to learn them
+from the county's search page, but that page now needs a login too.)
 
 ## Commands
 
@@ -59,7 +63,12 @@ python -m permit_radar fetch --days 7 --limit 20      # smoke test
 ```
 
 Useful flags: `--rate-limit` (seconds between requests, default `1.0`),
-`--no-cache` to force a refetch, `--cache-dir` to relocate the cache.
+`--no-cache` to force a refetch, `--cache-dir` to relocate the cache,
+`--index-only` to skip detail pages entirely.
+
+You don't normally need `--index-only`: `fetch` tries one detail page, and if
+it gets the login screen back it prints a note and switches to index-only by
+itself for the rest of the run.
 
 ### export
 
@@ -97,6 +106,12 @@ permits:
 | commercial | 29 |
 | pool | 26 |
 
+Those yields are from August, when detail pages were public. For index-only
+rows (Aug 22 onward) the **remodel** and **new-residential** presets find
+almost nothing: they need the *subtype* ("ADDITION", "SINGLE FAMILY"), and
+the subtype is only on the detail page. The other presets match on the permit
+type, which the index still gives, so they keep working.
+
 ## Viewing and sharing
 
 ```bash
@@ -116,10 +131,16 @@ reroof.
 
 ## Automation
 
+> **Not running yet.** The workflow file is ready, but this folder has never
+> been pushed to GitHub, so GitHub has never run it. That is why the data had
+> a gap from Aug 22 to Nov 24 (since backfilled by hand).
+
 `.github/workflows/nightly.yml` runs at 06:00 UTC, which is late evening
 Pacific — after the county has finished issuing for the day.
 
-Each run refreshes the type catalogue, pulls the last 30 days, and writes
+Each run pulls permits issued in the last 7 days (a week of overlap catches
+permits the county records late; the database already holds everything
+older), and writes
 `exports/<date>/` plus a rolling `exports/latest/`. The CSVs are **committed**:
 they are small, diffable and durable, so there is a permanent record of what
 was delivered each week. The SQLite database and response cache live in the
@@ -136,18 +157,60 @@ Re-running the pull is safe and cheap: a second run over the same window was
 
 ## Data available per county
 
-| Field | El Dorado | Notes |
+| Field | Until Aug 22, 2026 (`detail` rows) | Since Nov 2026 (`index` rows) |
 |---|---|---|
-| Permit number | yes | |
-| Type / subtype | yes | |
-| Status | yes | |
-| Issue date | yes | plus applied, approved, finaled, expiration |
-| Site address | yes | |
-| APN | yes | comes from the index, not the detail page |
-| Work description | yes | plus a staff notes log that is often richer |
-| Lot size, subdivision | yes | |
-| **Valuation** | **no** | not published to anonymous users |
-| **Contractor / CSLB** | **no** | Contacts tab does not render for the public |
+| Permit number | yes | yes |
+| Type | yes | yes |
+| Subtype | yes | **no** |
+| Status | yes | **no** |
+| Issue date | yes (plus applied, approved, finaled, expiration) | yes, exact day |
+| City / ZIP | yes | **no** |
+| Site address | yes | yes (street only) |
+| APN (parcel number) | yes | yes |
+| Work description, staff notes | yes | **no** |
+| Lot size, subdivision | yes | **no** |
+| **Valuation** | **no** | **no** |
+| **Contractor / CSLB** | **no** | **no** |
+
+Valuation and contractor were never public for El Dorado: the county does not
+show them to anonymous visitors. The columns exist so that counties that do
+publish them can share one table. `--min-valuation` therefore keeps El Dorado
+rows rather than silently dropping them, and prints a note saying so. Total
+square footage has a slot on the page but the county leaves it blank, so it
+is empty too.
+
+The `data_level` column says which kind each row is.
+
+## Detail pages and the login wall
+
+**What changed.** Some time between Aug 22 and Nov 24, 2026, El Dorado's
+permit pages (`permit.aspx?activityNo=...`) and its HTML search began showing
+a "Public Login / Contractor Login" screen to anyone not signed in. The
+public issued-permits index (below) still answers normally.
+
+**What Permit Radar does about it.**
+
+- It does **not** log in or try to get around the login screen.
+- It recognises the login screen (the page has no permit type on it), and
+  never saves that screen as if it were a permit. Before this fix it saved
+  blank rows and reported success.
+- It falls back to **index-only** mode: the fields the index gives are saved
+  and the row is labelled `data_level = 'index'`.
+- The index has no date column, so for each permit type that had any permits
+  in the window, it asks again one day at a time. That gives each permit its
+  exact issue date. This was checked on reroof permits for Aug 10–19, 2026:
+  on all ten days the day-by-day answers matched the dates on the detail
+  pages exactly.
+- If the county reopens the pages, the next run picks up full detail again
+  automatically, and an `index` row is upgraded to `detail`. A `detail` row
+  is never downgraded.
+
+**Ways to get the missing fields back** (none done yet):
+
+1. A California Public Records Act request to the county for a bulk export,
+   which may also include valuation and contractor.
+2. A free public account on the portal, if its terms allow automated use.
+   That is a decision for the project owner, not something the scraper does.
 
 Valuation and contractor columns exist in the schema and in the CSV, and stay
 empty for El Dorado. `--min-valuation` therefore keeps El Dorado rows rather
@@ -213,6 +276,11 @@ instead of going back to the county:
 ```bash
 python -m permit_radar reparse --county el_dorado
 ```
+
+`reparse` only repairs permits already in the `permits` table; it never adds
+new ones. (Some stored pages were fetched for other reasons, such as looking
+up a permit type's full name, and four of them had wrongly become permit rows.
+Those were removed on Nov 24, 2026.)
 
 `permits` holds the normalised rows the export reads. `permit_types` is the
 per-county type catalogue. `fetch_runs` records each run's window, counts and

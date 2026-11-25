@@ -313,6 +313,164 @@ class Upserts(unittest.TestCase):
         """Databases written before content was gzipped still read back."""
         self.assertEqual(db.read_raw("plain text"), "plain text")
 
+    def test_index_only_refetch_never_downgrades_a_detail_row(self):
+        db.upsert_permit(self.conn, "el_dorado", "1",
+                         self._values(status="ISSUED", data_level="detail"))
+        db.upsert_permit(self.conn, "el_dorado", "1",
+                         self._values(data_level="index"))
+        row = self.conn.execute("SELECT * FROM permits").fetchone()
+        self.assertEqual(row["data_level"], "detail")
+        self.assertEqual(row["status"], "ISSUED")
+
+    def test_index_row_upgrades_to_detail(self):
+        db.upsert_permit(self.conn, "el_dorado", "1",
+                         self._values(data_level="index"))
+        db.upsert_permit(self.conn, "el_dorado", "1",
+                         self._values(status="ISSUED", data_level="detail"))
+        row = self.conn.execute("SELECT * FROM permits").fetchone()
+        self.assertEqual(row["data_level"], "detail")
+
+
+# -- November 2026: detail pages behind a login -----------------------------
+
+LOGIN_FIXTURE = """
+<html><body>
+<span id="cplMain_lblPublicUserName">User Name:</span>
+<span id="cplMain_lblPublicPassword">Password:</span>
+</body></html>
+"""
+
+
+class _FakeSession:
+    """Stands in for the network. Answers index queries from a dict."""
+
+    def __init__(self, pages=None, index=None):
+        self.pages = pages or {}
+        self.index = index or {}      # (type, from, to) -> list of permit numbers
+        self.forgotten = []
+        self.requests = 0
+
+    def warm_up(self, url):
+        pass
+
+    def get(self, url, cache=True):
+        self.requests += 1
+        return _FakeResponse(self.pages.get(url, LOGIN_FIXTURE))
+
+    def post_json(self, url, payload, cache=True):
+        import json
+        self.requests += 1
+        body = json.loads(payload)
+        key = (body["asTypes"], body["asFromDate"], body["asToDate"])
+        rows = [{"bsActivityNo": n, "bsAddress": "1 MAIN ST", "bsSiteAPN": "123"}
+                for n in self.index.get(key, [])]
+        return _FakeResponse(json.dumps({"d": json.dumps(rows)}))
+
+    def forget(self, method, url, body=None):
+        self.forgotten.append(url)
+
+
+class _FakeResponse:
+    def __init__(self, text):
+        self.text = text
+
+
+class LoginWall(unittest.TestCase):
+    """The scraper must notice a login screen and never save it as a permit."""
+
+    def setUp(self):
+        self.conn = db.init(":memory:")
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_login_screen_raises_and_is_not_stored(self):
+        from permit_radar.errors import DetailUnavailableError
+        session = _FakeSession()
+        source = ElDoradoSource(session, self.conn)
+        with self.assertRaises(DetailUnavailableError):
+            source.fetch_detail("0397008")
+        stored = self.conn.execute("SELECT COUNT(*) FROM raw_documents").fetchone()[0]
+        self.assertEqual(stored, 0)
+        self.assertEqual(len(session.forgotten), 1)   # dropped from the cache
+
+    def test_parse_refuses_login_screen(self):
+        from permit_radar.errors import DetailUnavailableError
+        source = ElDoradoSource.__new__(ElDoradoSource)
+        with self.assertRaises(DetailUnavailableError):
+            source.parse_detail(LOGIN_FIXTURE)
+
+    def test_real_detail_page_is_still_accepted(self):
+        url = "https://edc-trk.aspgov.com/etrakit/Search/permit.aspx?activityNo=0393637"
+        source = ElDoradoSource(_FakeSession(pages={url: DETAIL_FIXTURE}), self.conn)
+        self.assertEqual(source.fetch_detail("0393637")["data_level"], "detail")
+
+
+class DailyIssueDates(unittest.TestCase):
+    """The index has no date column, so we ask one day at a time."""
+
+    def setUp(self):
+        self.conn = db.init(":memory:")
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_each_permit_gets_its_own_issue_day(self):
+        import datetime as dt
+        roof = "ONLINE RESIDENTIAL ROOF REPLACEMENT"
+        session = _FakeSession(index={
+            (roof, "08/10/2026", "08/12/2026"): ["A", "B", "C"],
+            (roof, "08/10/2026", "08/10/2026"): ["A"],
+            (roof, "08/12/2026", "08/12/2026"): ["B", "C"],
+        })
+        source = ElDoradoSource(session, self.conn)
+        records = list(source.list_issued(dt.date(2026, 8, 10), dt.date(2026, 8, 12)))
+        dates = {r.permit_no: r.issued_date for r in records}
+        self.assertEqual(dates, {"A": "2026-08-10", "B": "2026-08-12",
+                                 "C": "2026-08-12"})
+
+    def test_types_with_no_permits_cost_one_request(self):
+        import datetime as dt
+        from permit_radar.sources.el_dorado import KNOWN_TYPES
+        session = _FakeSession()
+        source = ElDoradoSource(session, self.conn)
+        list(source.list_issued(dt.date(2026, 8, 1), dt.date(2026, 8, 31)))
+        self.assertEqual(session.requests, len(KNOWN_TYPES))
+
+    def test_permit_missed_by_daily_queries_is_kept_undated(self):
+        import datetime as dt
+        session = _FakeSession(index={
+            ("TRPA", "08/10/2026", "08/11/2026"): ["X"],
+        })
+        source = ElDoradoSource(session, self.conn)
+        records = list(source.list_issued(dt.date(2026, 8, 10), dt.date(2026, 8, 11)))
+        self.assertEqual([(r.permit_no, r.issued_date) for r in records],
+                         [("X", None)])
+
+    def test_works_on_a_brand_new_database(self):
+        """No discover-types run needed: the known types are built in."""
+        import datetime as dt
+        session = _FakeSession(index={("TRPA", "08/10/2026", "08/10/2026"): ["X"]})
+        source = ElDoradoSource(session, self.conn)
+        records = list(source.list_issued(dt.date(2026, 8, 10), dt.date(2026, 8, 10)))
+        self.assertEqual(records[0].issued_date, "2026-08-10")
+
+
+class Migration(unittest.TestCase):
+    def test_old_database_gains_data_level(self):
+        import sqlite3
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        # The pre-November schema: no data_level column.
+        conn.executescript(db.SCHEMA.replace("    data_level        TEXT,\n", ""))
+        conn.execute("INSERT INTO permits (county, permit_no, permit_subtype,"
+                     " first_seen_at, updated_at) VALUES"
+                     " ('el_dorado','1','REROOF','t','t'),"
+                     " ('el_dorado','2',NULL,'t','t')")
+        db._migrate(conn)
+        levels = dict(conn.execute("SELECT permit_no, data_level FROM permits"))
+        self.assertEqual(levels, {"1": "detail", "2": "index"})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -18,3 +18,6 @@ exports/**/permit-radar.html
 __pycache__/
 *.py[cod]
 .venv/
+
+# Local database backups
+backups/

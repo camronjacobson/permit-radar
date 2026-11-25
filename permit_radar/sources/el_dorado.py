@@ -25,6 +25,17 @@ Two constraints drive the shape of this module:
 Valuation, contractor name and CSLB number are not published anywhere on this
 portal for anonymous users; the Contacts and Fees tabs simply do not render.
 Those columns stay NULL for this county.
+
+November 2026 change: the detail page and the HTML search now show the
+county's login screen to anonymous visitors. We do not log in. Instead:
+
+* ``fetch_detail`` recognises the login screen and raises
+  ``DetailUnavailableError``; the fetch command then carries on in
+  "index-only" mode (permit number, type, issue date, address, APN).
+* ``list_issued`` asks the index one day at a time, so every permit still
+  gets its exact issue date even without the detail page.
+* ``KNOWN_TYPES`` seeds the permit-type list, because ``discover_types``
+  depends on the HTML search and can no longer see anything.
 """
 
 from __future__ import annotations
@@ -34,6 +45,7 @@ import html as _html
 import json
 import re
 
+from ..errors import DetailUnavailableError
 from .base import IssuedRecord, Source
 
 BASE = "https://edc-trk.aspgov.com/etrakit/"
@@ -51,6 +63,35 @@ _PRINT_PAIR_RE = re.compile(
     re.S,
 )
 _TAG_RE = re.compile(r"<[^>]+>")
+
+# The 35 permit types discovered on 2026-08-22, before the HTML search went
+# behind the login. Used together with whatever is in the database, so a
+# brand-new database (for example on a fresh GitHub Actions runner) still
+# knows what to ask for.
+KNOWN_TYPES = (
+    "ACTIVITY DISASTER", "ACTIVITY PARCEL RESEARCH", "ACTIVITY TRPA",
+    "AGRICULTURE BUILDING", "COMMERCIAL", "COMMERCIAL ELECTRICAL",
+    "COMMERCIAL GRADING", "COMMERCIAL MECHANICAL", "COMMERCIAL PLUMBING",
+    "COMMERCIAL SOLAR", "DOT COMMUNITY SIGNS", "DOT ENCROACHMENT",
+    "DOT GRADING", "DOT OBSTRUCTION", "ONLINE RESIDENTIAL ELECTRICAL",
+    "ONLINE RESIDENTIAL MECHANICAL", "ONLINE RESIDENTIAL PLUMBING",
+    "ONLINE RESIDENTIAL ROOF REPLACEMENT", "ONLINE RESIDENTIAL SOLAR",
+    "OPUS FOR SYMBIUM USE ONLY", "RESIDENTIAL",
+    "RESIDENTIAL ACCESSORY DWELLING UNIT", "RESIDENTIAL ACCESSORY STRUCTURE",
+    "RESIDENTIAL DEMOLITION", "RESIDENTIAL ELECTRICAL", "RESIDENTIAL GRADING",
+    "RESIDENTIAL MANUFACTURED HOME", "RESIDENTIAL MECHANICAL",
+    "RESIDENTIAL PLUMBING", "RESIDENTIAL POOL SPA", "RESIDENTIAL REPLACE",
+    "RESIDENTIAL SOLAR", "RESIDENTIAL TEMPORARY", "ROOF REPLACEMENT", "TRPA",
+)
+
+# Index answers for days at least this old are final, so they may be cached.
+# Anything more recent is always asked fresh: the county may still be issuing.
+_SETTLED_AFTER_DAYS = 7
+
+
+def is_detail_page(html_text):
+    """True if the page actually contains a permit, not a login screen."""
+    return "lblPermitType" in html_text
 
 
 def _text(fragment):
@@ -89,33 +130,63 @@ class ElDoradoSource(Source):
     # -- step 1: the issued index ------------------------------------------
 
     def list_issued(self, start, end):
-        """Yield permits with an ISSUED date in [start, end], one type at a time."""
+        """Yield permits with an ISSUED date in [start, end], one type at a time.
+
+        For each type we first ask about the whole window. If that type had
+        any permits, we ask again one day at a time so each permit gets its
+        exact issue date (the index itself does not return a date).
+        """
         self._ensure_session()
         from .. import db
 
-        types = db.load_types(self.conn, self.county)
-        if not types:
-            raise SystemExit(
-                "No permit types known for El Dorado County. "
-                "Run 'discover-types' first."
-            )
+        types = sorted(set(db.load_types(self.conn, self.county))
+                       | set(KNOWN_TYPES))
 
         seen = set()
         for name in types:
             rows = self._query_issued(name, start, end)
             self.log("  {}: {}".format(name, len(rows)))
-            for row in rows:
-                permit_no = (row.get("bsActivityNo") or "").strip()
-                if not permit_no or permit_no in seen:
-                    continue
-                seen.add(permit_no)
-                yield IssuedRecord(
-                    permit_no=permit_no,
-                    address=(row.get("bsAddress") or "").strip() or None,
-                    apn=(row.get("bsSiteAPN") or "").strip() or None,
-                    permit_type=name,
-                    extra={"record_id": row.get("bsActivityRecordID")},
-                )
+            if not rows:
+                continue
+            for day, day_rows in self._split_by_day(name, start, end, rows):
+                for row in day_rows:
+                    permit_no = (row.get("bsActivityNo") or "").strip()
+                    if not permit_no or permit_no in seen:
+                        continue
+                    seen.add(permit_no)
+                    yield IssuedRecord(
+                        permit_no=permit_no,
+                        address=(row.get("bsAddress") or "").strip() or None,
+                        apn=(row.get("bsSiteAPN") or "").strip() or None,
+                        permit_type=name,
+                        issued_date=day.isoformat() if day else None,
+                        extra={"record_id": row.get("bsActivityRecordID")},
+                    )
+
+    def _split_by_day(self, permit_type, start, end, window_rows):
+        """Yield (day, rows) pairs covering every permit in the window.
+
+        A one-day window needs no extra requests. Any permit the daily
+        queries somehow miss is still yielded, with day=None, so nothing
+        found in the window is ever dropped.
+        """
+        start, end = _as_date(start), _as_date(end)
+        if start == end:
+            yield start, window_rows
+            return
+        dated = set()
+        day = start
+        while day <= end:
+            day_rows = self._query_issued(permit_type, day, day)
+            dated.update((r.get("bsActivityNo") or "").strip() for r in day_rows)
+            yield day, day_rows
+            day += _dt.timedelta(days=1)
+        leftovers = [r for r in window_rows
+                     if (r.get("bsActivityNo") or "").strip() not in dated]
+        if leftovers:
+            self.log("  {}: {} permits had no single issue day".format(
+                permit_type, len(leftovers)))
+            yield None, leftovers
 
     def _query_issued(self, permit_type, start, end):
         if "," in permit_type:
@@ -134,7 +205,9 @@ class ElDoradoSource(Source):
             "asToDate": _fmt(end),
             "asCacheGUID": _CACHE_GUID,
         })
-        response = self.session.post_json(API_URL, payload)
+        settled = _dt.date.today() - _dt.timedelta(days=_SETTLED_AFTER_DAYS)
+        response = self.session.post_json(API_URL, payload,
+                                          cache=_as_date(end) <= settled)
 
         from .. import db
         db.store_raw(self.conn, self.county, "issued_index", API_URL,
@@ -144,10 +217,21 @@ class ElDoradoSource(Source):
 
     # -- step 2: permit detail ---------------------------------------------
 
+    def detail_url(self, permit_no):
+        return DETAIL_URL.format(permit_no)
+
     def fetch_detail(self, permit_no):
         self._ensure_session()
-        url = DETAIL_URL.format(permit_no)
+        url = self.detail_url(permit_no)
         response = self.session.get(url)
+
+        if not is_detail_page(response.text):
+            # A login screen, not a permit. Make sure it is never cached or
+            # stored, so the real page is fetched if the county reopens it.
+            self.session.forget("GET", url)
+            raise DetailUnavailableError(
+                "El Dorado County returned its login screen instead of permit "
+                "{}; detail pages are not public right now.".format(permit_no))
 
         from .. import db
         db.store_raw(self.conn, self.county, "permit_detail", url, response.text)
@@ -156,6 +240,8 @@ class ElDoradoSource(Source):
 
     def parse_detail(self, html_text, url=None):
         """Map a detail page onto the normalised permit fields."""
+        if not is_detail_page(html_text):
+            raise DetailUnavailableError("page at {} is not a permit".format(url))
         city, state, postal = _split_city_state_zip(
             _label(html_text, "lblSiteCityStateZip")
         )
@@ -190,6 +276,7 @@ class ElDoradoSource(Source):
             "contractor_name": None,
             "cslb_license": None,
             "source_url": url,
+            "data_level": "detail",
         }
 
     # -- type catalogue -----------------------------------------------------
@@ -217,6 +304,16 @@ class ElDoradoSource(Source):
             self.log("  applied>={}: {} rows, {} types so far".format(
                 _fmt(cursor), len(records), len(found)))
             cursor += _dt.timedelta(days=step_days)
+
+        if not found:
+            # Since Nov 2026 the search sits behind a login and shows nothing.
+            # Keep the types we already know rather than pretending success.
+            known = sorted(set(db.load_types(self.conn, self.county))
+                           | set(KNOWN_TYPES))
+            self.log("  WARNING: the county's search returned no permits at "
+                     "all. It may now require a login. Keeping the existing "
+                     "type list ({} types).".format(len(known)))
+            return known
 
         resolved = self._resolve_truncated(found)
         db.save_types(self.conn, self.county, resolved)
@@ -255,7 +352,10 @@ class ElDoradoSource(Source):
             if not name.endswith("...") or not permit_no:
                 resolved.add(name)
                 continue
-            detail = self.fetch_detail(permit_no)
+            try:
+                detail = self.fetch_detail(permit_no)
+            except DetailUnavailableError:
+                detail = {}
             full = (detail.get("permit_type") or "").strip()
             if full and not full.endswith("..."):
                 self.log("  resolved {!r} -> {!r}".format(name, full))
@@ -272,6 +372,15 @@ def _fmt(value):
     if isinstance(value, (_dt.date, _dt.datetime)):
         return value.strftime("%m/%d/%Y")
     return str(value)
+
+
+def _as_date(value):
+    """Accept a date, a datetime or an ISO string; return a date."""
+    if isinstance(value, _dt.datetime):
+        return value.date()
+    if isinstance(value, _dt.date):
+        return value
+    return _dt.date.fromisoformat(str(value))
 
 
 def _unwrap(body):
