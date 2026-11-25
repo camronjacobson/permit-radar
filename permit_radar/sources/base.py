@@ -19,16 +19,19 @@ class IssuedRecord:
     """
 
     __slots__ = ("permit_no", "address", "apn", "permit_type", "issued_date",
-                 "extra")
+                 "applied_date", "extra")
 
     def __init__(self, permit_no, address=None, apn=None, permit_type=None,
-                 issued_date=None, extra=None):
+                 issued_date=None, applied_date=None, extra=None):
         self.permit_no = permit_no
         self.address = address
         self.apn = apn
         self.permit_type = permit_type
-        # ISO date (YYYY-MM-DD) when the index can pin it to a single day.
+        # ISO dates (YYYY-MM-DD) when the index can pin them to a single day.
+        # A record from the issued search has issued_date; one from the
+        # applied search (early-stage leads) has applied_date instead.
         self.issued_date = issued_date
+        self.applied_date = applied_date
         self.extra = extra or {}
 
     def index_values(self, source_url=None):
@@ -39,6 +42,7 @@ class IssuedRecord:
         return {
             "permit_type": self.permit_type,
             "issued_date": self.issued_date,
+            "applied_date": self.applied_date,
             "site_address": self.address,
             "site_apn": self.apn,
             "source_url": source_url,
@@ -71,6 +75,13 @@ class Source:
     def list_issued(self, start, end):
         """Yield ``IssuedRecord`` for permits issued between two dates."""
         raise NotImplementedError
+
+    def list_applied(self, start, end):
+        """Yield ``IssuedRecord`` for big projects APPLIED for between two
+        dates (early-stage leads). Optional: counties that cannot do this
+        simply do not override it."""
+        raise NotImplementedError(
+            "{} cannot search by applied date".format(self.display_name))
 
     def fetch_detail(self, permit_no):
         """Fetch and parse one permit. Returns a dict keyed by db.PERMIT_FIELDS."""

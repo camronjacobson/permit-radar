@@ -166,7 +166,8 @@ def _row(**kwargs):
     base = {
         "county": "el_dorado", "permit_no": "1", "permit_type": "RESIDENTIAL",
         "permit_subtype": "SINGLE FAMILY", "status": "ISSUED",
-        "issued_date": "2026-08-01", "description": "", "notes": "",
+        "issued_date": "2026-08-01", "applied_date": None,
+        "description": "", "notes": "",
         "valuation": None,
     }
     base.update(kwargs)
@@ -361,7 +362,13 @@ class _FakeSession:
         import json
         self.requests += 1
         body = json.loads(payload)
+        self.date_fields = getattr(self, "date_fields", []) + [body["asDateField"]]
+        self.types_asked = getattr(self, "types_asked", set()) | {body["asTypes"]}
         key = (body["asTypes"], body["asFromDate"], body["asToDate"])
+        # 3-part keys answer ISSUED searches (as before); prefix the key with
+        # "APPLIED" to answer applied-date searches.
+        if body["asDateField"] == "APPLIED":
+            key = ("APPLIED",) + key
         rows = [{"bsActivityNo": n, "bsAddress": "1 MAIN ST", "bsSiteAPN": "123"}
                 for n in self.index.get(key, [])]
         return _FakeResponse(json.dumps({"d": json.dumps(rows)}))
@@ -454,6 +461,78 @@ class DailyIssueDates(unittest.TestCase):
         source = ElDoradoSource(session, self.conn)
         records = list(source.list_issued(dt.date(2026, 8, 10), dt.date(2026, 8, 10)))
         self.assertEqual(records[0].issued_date, "2026-08-10")
+
+
+class EarlyStageLeads(unittest.TestCase):
+    """Big projects found by APPLIED date, before the county approves them."""
+
+    def setUp(self):
+        self.conn = db.init(":memory:")
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_applied_search_sets_applied_date_not_issued_date(self):
+        import datetime as dt
+        session = _FakeSession(index={
+            ("APPLIED", "RESIDENTIAL", "08/10/2026", "08/11/2026"): ["N1", "N2"],
+            ("APPLIED", "RESIDENTIAL", "08/10/2026", "08/10/2026"): ["N1"],
+            ("APPLIED", "RESIDENTIAL", "08/11/2026", "08/11/2026"): ["N2"],
+        })
+        source = ElDoradoSource(session, self.conn)
+        records = list(source.list_applied(dt.date(2026, 8, 10), dt.date(2026, 8, 11)))
+        self.assertEqual({r.permit_no: (r.applied_date, r.issued_date) for r in records},
+                         {"N1": ("2026-08-10", None), "N2": ("2026-08-11", None)})
+        self.assertEqual(set(session.date_fields), {"APPLIED"})
+
+    def test_applied_search_asks_only_big_project_types(self):
+        import datetime as dt
+        from permit_radar.sources.el_dorado import MAJOR_PROJECT_TYPES
+        session = _FakeSession()
+        source = ElDoradoSource(session, self.conn)
+        list(source.list_applied(dt.date(2026, 8, 1), dt.date(2026, 8, 7)))
+        self.assertEqual(session.types_asked, set(MAJOR_PROJECT_TYPES))
+        self.assertFalse(any(t.startswith("ONLINE") for t in session.types_asked))
+
+    def test_applied_then_issued_keeps_both_dates(self):
+        db.upsert_permit(self.conn, "el_dorado", "N1",
+                         {"permit_type": "RESIDENTIAL", "applied_date": "2026-08-10",
+                          "data_level": "index"})
+        db.upsert_permit(self.conn, "el_dorado", "N1",
+                         {"permit_type": "RESIDENTIAL", "issued_date": "2026-10-02",
+                          "data_level": "index"})
+        row = self.conn.execute("SELECT applied_date, issued_date FROM permits").fetchone()
+        self.assertEqual(tuple(row), ("2026-08-10", "2026-10-02"))
+
+    def test_major_projects_preset(self):
+        filt = export.Filter.from_preset("major-projects",
+                                         issued_from="2026-08-01",
+                                         issued_to="2026-08-31")
+        # applied in the window, not issued yet: the lead we want
+        self.assertTrue(filt.matches(_row(applied_date="2026-08-15", issued_date=None)))
+        # window is on the application date, not the issue date
+        self.assertFalse(filt.matches(_row(applied_date="2026-07-01",
+                                           issued_date="2026-08-15")))
+        # unknown application date: cannot place it, so leave it out
+        self.assertFalse(filt.matches(_row(applied_date=None)))
+        # small over-the-counter permits are never "major"
+        self.assertFalse(filt.matches(_row(permit_type="ONLINE RESIDENTIAL SOLAR",
+                                           applied_date="2026-08-15")))
+
+    def test_csv_has_stage_column(self):
+        import csv
+        import tempfile
+        path = os.path.join(tempfile.mkdtemp(), "leads.csv")
+        db.upsert_permit(self.conn, "el_dorado", "N1",
+                         {"permit_type": "RESIDENTIAL", "applied_date": "2026-08-10"})
+        db.upsert_permit(self.conn, "el_dorado", "N2",
+                         {"permit_type": "RESIDENTIAL", "applied_date": "2026-08-09",
+                          "issued_date": "2026-08-20"})
+        filt = export.Filter.from_preset("major-projects")
+        export.write_csv(export.query(self.conn, filt), path)
+        with open(path, encoding="utf-8-sig") as handle:
+            stages = {r["permit_no"]: r["stage"] for r in csv.DictReader(handle)}
+        self.assertEqual(stages, {"N1": "applied", "N2": "issued"})
 
 
 class Snapshot(unittest.TestCase):

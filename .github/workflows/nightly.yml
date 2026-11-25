@@ -11,6 +11,10 @@ on:
         description: "Days of issued permits to pull"
         required: false
         default: "7"
+      applied_days:
+        description: "Days of big-project applications to pull (90 for a one-time backfill)"
+        required: false
+        default: "7"
 
 # Never let two runs scrape the county at the same time.
 concurrency:
@@ -69,6 +73,16 @@ jobs:
           python -m permit_radar fetch \
             --county el_dorado \
             --days "${{ github.event.inputs.days || '7' }}"
+
+      - name: Fetch big projects applied for (early-stage leads)
+        # Same public index, searched by APPLIED date, for the 11 big-project
+        # types only (new homes, ADUs, pools, commercial...). About 90
+        # requests for a week. Runs after the issued fetch so a permit that
+        # was applied for and issued inside the window ends up with both dates.
+        run: |
+          python -m permit_radar fetch \
+            --county el_dorado --stage applied \
+            --days "${{ github.event.inputs.applied_days || '7' }}"
 
       - name: Update the permit snapshot
         # data/permits.csv is the durable record and how the data reaches

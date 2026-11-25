@@ -84,6 +84,21 @@ KNOWN_TYPES = (
     "RESIDENTIAL SOLAR", "RESIDENTIAL TEMPORARY", "ROOF REPLACEMENT", "TRPA",
 )
 
+# The permit types that mean a large project: new homes, ADUs, pools,
+# commercial buildings and the like. These are the only types we also
+# search by APPLIED date. A permit that was just applied for has not been
+# approved yet, so the owner or builder is often still choosing
+# subcontractors and suppliers; that is the early lead buyers pay for. The
+# small "ONLINE ..." types are left out on purpose: they are issued the day
+# they are applied for, so the applied list would add nothing.
+MAJOR_PROJECT_TYPES = (
+    "AGRICULTURE BUILDING", "COMMERCIAL", "COMMERCIAL GRADING", "RESIDENTIAL",
+    "RESIDENTIAL ACCESSORY DWELLING UNIT", "RESIDENTIAL ACCESSORY STRUCTURE",
+    "RESIDENTIAL DEMOLITION", "RESIDENTIAL GRADING",
+    "RESIDENTIAL MANUFACTURED HOME", "RESIDENTIAL POOL SPA",
+    "RESIDENTIAL REPLACE",
+)
+
 # Index answers for days at least this old are final, so they may be cached.
 # Anything more recent is always asked fresh: the county may still be issuing.
 _SETTLED_AFTER_DAYS = 7
@@ -130,40 +145,55 @@ class ElDoradoSource(Source):
     # -- step 1: the issued index ------------------------------------------
 
     def list_issued(self, start, end):
-        """Yield permits with an ISSUED date in [start, end], one type at a time.
+        """Yield permits with an ISSUED date in [start, end], every type."""
+        from .. import db
+        types = sorted(set(db.load_types(self.conn, self.county))
+                       | set(KNOWN_TYPES))
+        return self._list_by_date("ISSUED", start, end, types)
+
+    def list_applied(self, start, end):
+        """Yield big-project permits APPLIED for in [start, end].
+
+        Same public index, asked about the application date instead. Only
+        MAJOR_PROJECT_TYPES are asked, which keeps it to about 90 requests
+        for a week.
+        """
+        return self._list_by_date("APPLIED", start, end, MAJOR_PROJECT_TYPES)
+
+    def _list_by_date(self, date_field, start, end, types):
+        """Yield one record per permit whose ``date_field`` is in [start, end].
 
         For each type we first ask about the whole window. If that type had
         any permits, we ask again one day at a time so each permit gets its
-        exact issue date (the index itself does not return a date).
+        exact date (the index itself does not return a date).
         """
         self._ensure_session()
-        from .. import db
-
-        types = sorted(set(db.load_types(self.conn, self.county))
-                       | set(KNOWN_TYPES))
-
         seen = set()
         for name in types:
-            rows = self._query_issued(name, start, end)
+            rows = self._query(name, start, end, date_field)
             self.log("  {}: {}".format(name, len(rows)))
             if not rows:
                 continue
-            for day, day_rows in self._split_by_day(name, start, end, rows):
+            for day, day_rows in self._split_by_day(name, start, end, rows,
+                                                    date_field):
                 for row in day_rows:
                     permit_no = (row.get("bsActivityNo") or "").strip()
                     if not permit_no or permit_no in seen:
                         continue
                     seen.add(permit_no)
+                    iso_day = day.isoformat() if day else None
                     yield IssuedRecord(
                         permit_no=permit_no,
                         address=(row.get("bsAddress") or "").strip() or None,
                         apn=(row.get("bsSiteAPN") or "").strip() or None,
                         permit_type=name,
-                        issued_date=day.isoformat() if day else None,
+                        issued_date=iso_day if date_field == "ISSUED" else None,
+                        applied_date=iso_day if date_field == "APPLIED" else None,
                         extra={"record_id": row.get("bsActivityRecordID")},
                     )
 
-    def _split_by_day(self, permit_type, start, end, window_rows):
+    def _split_by_day(self, permit_type, start, end, window_rows,
+                      date_field="ISSUED"):
         """Yield (day, rows) pairs covering every permit in the window.
 
         A one-day window needs no extra requests. Any permit the daily
@@ -177,18 +207,24 @@ class ElDoradoSource(Source):
         dated = set()
         day = start
         while day <= end:
-            day_rows = self._query_issued(permit_type, day, day)
+            day_rows = self._query(permit_type, day, day, date_field)
             dated.update((r.get("bsActivityNo") or "").strip() for r in day_rows)
             yield day, day_rows
             day += _dt.timedelta(days=1)
         leftovers = [r for r in window_rows
                      if (r.get("bsActivityNo") or "").strip() not in dated]
         if leftovers:
-            self.log("  {}: {} permits had no single issue day".format(
-                permit_type, len(leftovers)))
+            self.log("  {}: {} permits had no single {} day".format(
+                permit_type, len(leftovers), date_field.lower()))
             yield None, leftovers
 
     def _query_issued(self, permit_type, start, end):
+        return self._query(permit_type, start, end, "ISSUED")
+
+    def _query(self, permit_type, start, end, date_field):
+        """One index request. ``date_field`` is "ISSUED" or "APPLIED"."""
+        if date_field not in ("ISSUED", "APPLIED"):
+            raise ValueError("unknown date field {!r}".format(date_field))
         if "," in permit_type:
             # Guard rail: a comma silently disables both filters server-side.
             raise ValueError(
@@ -200,7 +236,7 @@ class ElDoradoSource(Source):
             "trakitField": "SITE_APN",
             "asGroup": "Permits",
             "asTypes": permit_type,
-            "asDateField": "ISSUED",
+            "asDateField": date_field,
             "asFromDate": _fmt(start),
             "asToDate": _fmt(end),
             "asCacheGUID": _CACHE_GUID,
@@ -210,7 +246,7 @@ class ElDoradoSource(Source):
                                           cache=_as_date(end) <= settled)
 
         from .. import db
-        db.store_raw(self.conn, self.county, "issued_index", API_URL,
+        db.store_raw(self.conn, self.county, date_field.lower() + "_index", API_URL,
                      response.text, request_body=payload)
 
         return _unwrap(response.text)

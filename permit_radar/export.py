@@ -17,11 +17,15 @@ import csv
 import datetime as _dt
 import re
 
+from .sources.el_dorado import MAJOR_PROJECT_TYPES
+
 # Column order for the delivered CSV. Chosen so the columns a subcontractor
 # reads first are leftmost.
 EXPORT_COLUMNS = (
     "county",
     "permit_no",
+    "stage",            # "applied" (not approved yet: an early lead) or "issued"
+    "applied_date",
     "issued_date",
     "permit_type",
     "permit_subtype",
@@ -34,7 +38,6 @@ EXPORT_COLUMNS = (
     "valuation",
     "contractor_name",
     "cslb_license",
-    "applied_date",
     "finaled_date",
     "expiration_date",
     "subdivision",
@@ -54,6 +57,17 @@ EXPORT_COLUMNS = (
 # is why those presets constrain both columns and exclude the trade-specific
 # types that would otherwise flood the result.
 PRESETS = {
+    "major-projects": {
+        # The early-stage list: big projects by the date they were APPLIED
+        # for, issued or not. A project that is applied for but not yet
+        # approved is where subcontractors and suppliers still have a shot.
+        # Matches whole type names (not substrings), so the small
+        # "ONLINE RESIDENTIAL ..." permits stay out.
+        "types": list(MAJOR_PROJECT_TYPES),
+        "date_field": "applied_date",
+        "description": "Big projects (new homes, ADUs, pools, commercial...) "
+                       "by application date, before approval",
+    },
     "reroof": {
         # Type-only: the subtype of a solar permit is often
         # "ROOF MOUNT PV", which is not a roofing job.
@@ -117,10 +131,18 @@ class Filter:
     def __init__(self, counties=None, issued_from=None, issued_to=None,
                  type_contains=None, subtype_contains=None, any_contains=None,
                  exclude_types=None, keywords=None, statuses=None,
-                 min_valuation=None, require_issued=True):
+                 min_valuation=None, require_issued=True, types=None,
+                 date_field="issued_date"):
         self.counties = [c.lower() for c in (counties or [])]
+        # The date window (issued_from .. issued_to) applies to date_field:
+        # the issue date for the trade lists, the application date for
+        # major-projects.
+        if date_field not in ("issued_date", "applied_date"):
+            raise ValueError(f"unknown date field {date_field!r}")
+        self.date_field = date_field
         self.issued_from = issued_from
         self.issued_to = issued_to
+        self.types = {t.upper() for t in (types or [])}
         self.type_contains = [t.upper() for t in (type_contains or [])]
         self.subtype_contains = [t.upper() for t in (subtype_contains or [])]
         self.any_contains = [t.upper() for t in (any_contains or [])]
@@ -144,6 +166,8 @@ class Filter:
             "subtype_contains": list(preset.get("subtype_contains", [])),
             "any_contains": list(preset.get("any_contains", [])),
             "exclude_types": list(preset.get("exclude_types", [])),
+            "types": list(preset.get("types", [])),
+            "date_field": preset.get("date_field", "issued_date"),
         }
         for key, value in overrides.items():
             if not value:
@@ -163,16 +187,23 @@ class Filter:
         if self.counties and (row["county"] or "").lower() not in self.counties:
             return False
 
-        issued = row["issued_date"]
-        if self.require_issued and not issued:
-            return False
-        if issued:
-            if self.issued_from and issued < self.issued_from:
+        when = row[self.date_field]
+        if self.date_field == "applied_date":
+            # Early-stage list: the application date must be known.
+            if not when:
                 return False
-            if self.issued_to and issued > self.issued_to:
+        elif self.require_issued and not when:
+            return False
+        if when:
+            if self.issued_from and when < self.issued_from:
+                return False
+            if self.issued_to and when > self.issued_to:
                 return False
 
         if self.statuses and (row["status"] or "").upper() not in self.statuses:
+            return False
+
+        if self.types and ptype not in self.types:
             return False
 
         if any(bad in ptype for bad in self.exclude_types):
@@ -210,9 +241,9 @@ class Filter:
 
 
 def query(conn, filt):
-    """Return matching rows, newest issue date first."""
+    """Return matching rows, newest first (by the filter's own date)."""
     rows = conn.execute(
-        "SELECT * FROM permits ORDER BY issued_date DESC, permit_no DESC"
+        f"SELECT * FROM permits ORDER BY {filt.date_field} DESC, permit_no DESC"
     ).fetchall()
     return [r for r in rows if filt.matches(r)]
 
@@ -224,7 +255,8 @@ def write_csv(rows, path):
                                 extrasaction="ignore")
         writer.writeheader()
         for row in rows:
-            record = {col: row[col] for col in EXPORT_COLUMNS}
+            record = {col: row[col] for col in EXPORT_COLUMNS if col != "stage"}
+            record["stage"] = "issued" if row["issued_date"] else "applied"
             if record.get("notes"):
                 record["notes"] = re.sub(r"\s*\r?\n\s*", " | ", record["notes"]).strip()
             if record.get("description"):

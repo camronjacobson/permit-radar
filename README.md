@@ -96,6 +96,48 @@ You don't normally need `--index-only`: `fetch` tries one detail page, and if
 it gets the login screen back it prints a note and switches to index-only by
 itself for the rest of the run.
 
+```bash
+python -m permit_radar fetch --stage applied --days 7    # early-stage leads
+```
+
+`--stage applied` searches the same public index by the date a permit was
+**applied for** instead of the date it was issued, for big-project types only
+(see "Early-stage leads" below). It never asks for detail pages.
+
+## Early-stage leads (applied, not yet approved)
+
+**Why it matters.** By the time a permit is *issued*, the job is usually
+sold: the homeowner already hired someone, who pulled the permit. That makes
+most issued permits poor leads. A big project that has only been *applied
+for* is different. The county is still reviewing the plans, which can take
+weeks, and the owner or builder is often still choosing subcontractors and
+suppliers. That window is what lead buyers pay for.
+
+**How we get it.** The county's public map index accepts `APPLIED` as the
+date to search on, not just `ISSUED`. No login is involved. We ask about the
+11 big-project types only (`MAJOR_PROJECT_TYPES` in
+`sources/el_dorado.py`): new residential, ADUs, manufactured homes, pools,
+accessory structures, grading, demolition, rebuilds, commercial, commercial
+grading and agricultural buildings. The small "ONLINE RESIDENTIAL ..." types
+are skipped because they are issued the same day they are applied for. That
+costs about 90 extra requests per nightly run.
+
+**How the two searches fit together.** A permit found by the applied search
+is saved with an `applied_date` and no `issued_date`. When the county later
+issues it, the issued search finds it again and fills in `issued_date`. The
+save step never blanks a field it already has, so the row ends up with both
+dates, and the gap between them shows how long plan review took.
+
+**What a 30-day test found (Oct 26 to Nov 25, 2026):** 159 big-project
+applications. Many get approved within 3 days (most pools, about half of
+`RESIDENTIAL`), so those behave like ordinary quick permits. The valuable
+part is the roughly **16 a week still waiting on approval after more than a
+week**: ADUs, new homes and additions, commercial jobs, and grading (often the
+first sign of new construction).
+
+The lead list is the `major-projects` export preset. It is filtered by
+application date and has a `stage` column (`applied` or `issued`).
+
 ### export
 
 ```bash
@@ -104,9 +146,11 @@ python -m permit_radar export --preset new-residential --days 30 --out newbuild.
 python -m permit_radar export --type-contains SOLAR --keyword battery --out ess.csv
 ```
 
-Presets: `reroof`, `solar`, `new-residential`, `remodel`,
+Presets: `major-projects`, `reroof`, `solar`, `new-residential`, `remodel`,
 `accessory-structure`, `pool`, `mechanical`, `electrical`, `plumbing`,
-`commercial`. Anything a preset does can also be expressed with
+`commercial`. `major-projects` is the odd one out: its date window is on the
+**application** date, not the issue date (see "Early-stage leads"). Every CSV
+starts with `stage`, `applied_date` and `issued_date`. Anything a preset does can also be expressed with
 `--type-contains`, `--subtype-contains`, `--any-contains`, `--keyword`,
 `--exclude-type` and `--status`, all repeatable.
 
@@ -157,16 +201,19 @@ reroof.
 
 ## Automation
 
-> **Not running yet.** The workflow file is ready, but this folder has never
-> been pushed to GitHub, so GitHub has never run it. That is why the data had
-> a gap from Aug 22 to Nov 24 (since backfilled by hand).
+> **Running since Nov 25, 2026** on GitHub (private repo `permit-radar`,
+> branch `main`). The data has a gap from Aug 22 to Nov 24 that was
+> backfilled by hand before the job went live.
 
 `.github/workflows/nightly.yml` runs at 06:00 UTC, which is late evening
 Pacific — after the county has finished issuing for the day.
 
 Each run pulls permits issued in the last 7 days (a week of overlap catches
 permits the county records late; the database already holds everything
-older), and writes
+older), then big projects applied for in the last 7 days. When you start a
+run by hand (Actions, then "Nightly permit pull", then "Run workflow") you
+can raise `applied_days`, e.g. to 90 for a one-time backfill of
+applications. It then writes
 `exports/<date>/` plus a rolling `exports/latest/`. The CSVs are **committed**:
 they are small, diffable and durable, so there is a permanent record of what
 was delivered each week. The SQLite database and response cache live in the
@@ -191,6 +238,7 @@ Re-running the pull is safe and cheap: a second run over the same window was
 | Subtype | yes | **no** |
 | Status | yes | **no** |
 | Issue date | yes (plus applied, approved, finaled, expiration) | yes, exact day |
+| Applied date | yes | yes for big-project types (from the applied search) |
 | City / ZIP | yes | **no** |
 | Site address | yes | yes (street only) |
 | APN (parcel number) | yes | yes |
@@ -207,6 +255,10 @@ square footage has a slot on the page but the county leaves it blank, so it
 is empty too.
 
 The `data_level` column says which kind each row is.
+
+To get contractor and valuation legally, without logging in, the plan is a
+California Public Records Act request for an electronic export. The ready-to-send
+text is in `docs/records-request-el-dorado.md`.
 
 ## Detail pages and the login wall
 

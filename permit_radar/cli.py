@@ -69,18 +69,24 @@ def cmd_fetch(args):
         start = _dt.date.today() - _dt.timedelta(days=args.days)
     end = _dt.date.fromisoformat(args.until) if args.until else _dt.date.today()
 
-    _log(f"{source.display_name}: permits issued {start} .. {end}")
+    applied = args.stage == "applied"
+    _log(f"{source.display_name}: "
+         f"{'big projects applied for' if applied else 'permits issued'} "
+         f"{start} .. {end}")
     run_id = db.start_run(conn, source.county, start.isoformat(), end.isoformat())
 
     found = inserted = updated = 0
     # Detail pages give the full record but may need a login (El Dorado,
     # since Nov 2026). We try them unless told not to, and fall back to
-    # index-only the first time a login screen comes back.
-    want_detail = not args.index_only
+    # index-only the first time a login screen comes back. The applied
+    # stage never asks for them: a permit that is only applied for has
+    # little on its page yet, and it is fetched again once it is issued.
+    want_detail = not (args.index_only or applied)
     try:
-        records = list(source.list_issued(start, end))
+        lister = source.list_applied if applied else source.list_issued
+        records = list(lister(start, end))
         found = len(records)
-        _log(f"\n{found} permits in the issued index; "
+        _log(f"\n{found} permits in the {args.stage} index; "
              f"{'fetching detail' if want_detail else 'saving index fields only'}...")
 
         for index, record in enumerate(records, 1):
@@ -111,6 +117,8 @@ def cmd_fetch(args):
                 values["site_address"] = record.address
             if not values.get("issued_date") and record.issued_date:
                 values["issued_date"] = record.issued_date
+            if not values.get("applied_date") and record.applied_date:
+                values["applied_date"] = record.applied_date
             if not values.get("permit_type") and record.permit_type:
                 values["permit_type"] = record.permit_type
 
@@ -490,8 +498,13 @@ def build_parser():
                    help="days between sweeps (default: 3)")
     p.set_defaults(func=cmd_discover_types)
 
-    p = sub.add_parser("fetch", help="fetch permits issued in a date window")
+    p = sub.add_parser("fetch",
+                       help="fetch permits issued (or applied for) in a date window")
     add_fetch_args(p)
+    p.add_argument("--stage", choices=("issued", "applied"), default="issued",
+                   help="'issued' (default): every permit issued in the window. "
+                        "'applied': big projects applied for in the window, "
+                        "before approval (early-stage leads)")
     p.add_argument("--days", type=int, default=30,
                    help="look back this many days (default: 30)")
     p.add_argument("--since", help="ISO start date, overrides --days")
