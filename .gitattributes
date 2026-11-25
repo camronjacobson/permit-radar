@@ -1,0 +1,4 @@
+# Keep the snapshot byte-for-byte identical on Windows and on GitHub's Linux
+# runners. Otherwise line breaks inside permit notes would flip between
+# Unix (LF) and Windows (CRLF) style and make unchanged permits look edited.
+data/*.csv text eol=lf
