@@ -21,6 +21,7 @@ from .sources import REGISTRY, get_source
 
 DEFAULT_DB = "permits.db"
 DEFAULT_CACHE = "cache"
+DEFAULT_SNAPSHOT = os.path.join("data", "permits.csv")
 
 
 def _log(message):
@@ -414,6 +415,41 @@ def cmd_stats(args):
     return 0
 
 
+def cmd_snapshot(args):
+    """Write every permit to the CSV snapshot that is kept in git."""
+    from . import snapshot
+    conn = db.init(args.database)
+    count = snapshot.write(conn, args.out)
+    _log(f"{count} permits -> {args.out}")
+    conn.close()
+    return 0
+
+
+def cmd_restore_snapshot(args):
+    """Rebuild an empty database from the snapshot (used after a cache miss)."""
+    from . import snapshot
+    if not os.path.exists(args.snapshot):
+        _log(f"no snapshot at {args.snapshot}; nothing to restore")
+        return 0
+    conn = db.init(args.database)
+    count = snapshot.restore(conn, args.snapshot)
+    if count:
+        _log(f"restored {count} permits from {args.snapshot}")
+    else:
+        _log("database already has permits; snapshot not needed")
+    conn.close()
+    return 0
+
+
+def cmd_load_postgres(args):
+    """Copy the snapshot into the PostgreSQL analysis database."""
+    from . import pg
+    _log(f"loading {args.snapshot} into PostgreSQL...")
+    inserted, updated, unchanged = pg.load(args.snapshot, dsn=args.dsn, log=_log)
+    _log(f"done: {inserted} new, {updated} updated, {unchanged} unchanged")
+    return 0
+
+
 def cmd_presets(args):
     _log("available export presets:\n")
     for name, preset in sorted(export.PRESETS.items()):
@@ -518,6 +554,24 @@ def build_parser():
 
     p = sub.add_parser("stats", help="show what is in the database")
     p.set_defaults(func=cmd_stats)
+
+    p = sub.add_parser("snapshot",
+                       help="write every permit to data/permits.csv (kept in git)")
+    p.add_argument("--out", default=DEFAULT_SNAPSHOT, help="output path")
+    p.set_defaults(func=cmd_snapshot)
+
+    p = sub.add_parser("restore-snapshot",
+                       help="fill an empty database from data/permits.csv")
+    p.add_argument("--snapshot", default=DEFAULT_SNAPSHOT)
+    p.set_defaults(func=cmd_restore_snapshot)
+
+    p = sub.add_parser("load-postgres",
+                       help="load data/permits.csv into PostgreSQL "
+                            "(needs psycopg; see requirements.txt)")
+    p.add_argument("--snapshot", default=DEFAULT_SNAPSHOT)
+    p.add_argument("--dsn", help="connection string (default: $DATABASE_URL, "
+                                 "else postgresql://postgres@localhost:5432/permit_radar)")
+    p.set_defaults(func=cmd_load_postgres)
 
     p = sub.add_parser("presets", help="list export presets")
     p.set_defaults(func=cmd_presets)

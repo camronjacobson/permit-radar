@@ -52,6 +52,10 @@ jobs:
       - name: Initialise database
         run: python -m permit_radar init-db
 
+      - name: Rebuild database from snapshot if the cache was lost
+        # Does nothing when the cached database already has permits.
+        run: python -m permit_radar restore-snapshot
+
       # No "discover-types" step: since Nov 2026 the county's HTML search
       # needs a login, so it finds nothing. The 35 known permit types are
       # built into the code (KNOWN_TYPES in sources/el_dorado.py).
@@ -65,6 +69,11 @@ jobs:
           python -m permit_radar fetch \
             --county el_dorado \
             --days "${{ github.event.inputs.days || '7' }}"
+
+      - name: Update the permit snapshot
+        # data/permits.csv is the durable record and how the data reaches
+        # the PostgreSQL database on the project PC (git pull + load-postgres).
+        run: python -m permit_radar snapshot
 
       - name: Build CSV exports
         run: |
@@ -84,11 +93,11 @@ jobs:
         run: |
           python -m permit_radar stats >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
 
-      - name: Commit exports
+      - name: Commit snapshot and exports
         run: |
           git config user.name  "permit-radar-bot"
           git config user.email "actions@github.com"
-          git add exports/
+          git add data/ exports/
           if git diff --staged --quiet; then
             echo "no export changes"
           else

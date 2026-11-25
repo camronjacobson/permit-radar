@@ -18,6 +18,29 @@ structured so Placer County (Accela) drops in as one additional module.
 3. Normalises everything into SQLite, deduplicated on `(county, permit_no)`.
 4. Exports a filtered CSV per trade — reroofs, solar, new residential, remodels.
 
+## How the pieces fit together
+
+```
+GitHub Actions, every night                     Project PC
+---------------------------                     ----------
+scrape the county (1 request/second)
+  -> SQLite working database (permits.db)
+  -> data/permits.csv  ---- committed to git ---->  git pull
+  -> exports/ (CSV lead lists per trade)            load-postgres
+                                                      -> PostgreSQL
+                                                         (analysis, dashboard,
+                                                          findings queries)
+```
+
+- **SQLite** is the scraper's scratch pad: a single file, no server, nothing to
+  install. It also keeps every raw page the county sent.
+- **data/permits.csv** is the durable record, committed to git. It carries
+  the data from GitHub to the PC, and it rebuilds the SQLite file if GitHub
+  ever throws its cached copy away.
+- **PostgreSQL** is the clean analysis database: real dates and numbers, a
+  `counties` table, and shared categories so different counties can be
+  compared. The dashboard and the findings queries read from it.
+
 ## Requirements
 
 Python 3.9+. **No third-party packages.** The scraper is written against the
@@ -51,6 +74,9 @@ from the county's search page, but that page now needs a login too.)
 | `export-all` | Write one CSV per preset, plus a manifest |
 | `viewer` | Build a shareable self-contained HTML browser |
 | `reparse` | Rebuild permits from stored raw pages, no network |
+| `snapshot` | Write every permit to `data/permits.csv` |
+| `restore-snapshot` | Fill an empty database from `data/permits.csv` |
+| `load-postgres` | Load `data/permits.csv` into PostgreSQL |
 | `stats` | Show row counts, top types and recent runs |
 | `presets` | List the trade presets available to `export` |
 
@@ -144,10 +170,11 @@ older), and writes
 `exports/<date>/` plus a rolling `exports/latest/`. The CSVs are **committed**:
 they are small, diffable and durable, so there is a permanent record of what
 was delivered each week. The SQLite database and response cache live in the
-Actions cache instead, keyed per run with `restore-keys` — if it is ever
-evicted the next run just refetches and rebuilds, so a miss costs ~13 minutes
-rather than any data. Committing a growing binary every night would bloat the
-repo for no benefit.
+Actions cache instead, keyed per run with `restore-keys`. GitHub may evict
+that cache. If it does, the next run rebuilds the permits table from the
+committed `data/permits.csv` (`restore-snapshot`), so no history is lost.
+Committing the growing SQLite file every night would bloat the repo; the
+CSV is plain text, so git stores only each night's changes.
 
 The viewer HTML is regenerable, so it ships as a downloadable workflow
 artifact rather than being committed nightly.
@@ -266,6 +293,71 @@ against one detail page each before being stored.
   `blocked`, and prints fallback options.
 - The portal serves no `robots.txt`.
 
+## PostgreSQL
+
+### One-time setup (Windows, no admin rights needed)
+
+PostgreSQL 18 runs from a folder in your user profile rather than as a
+Windows service. It only accepts connections from this PC.
+
+```powershell
+# 1. Unpack the PostgreSQL 18 Windows binaries zip (from enterprisedb.com,
+#    "binaries" download) into C:\Users\<you>\pgsql
+tar -xf postgresql-18.7-2-windows-x64-binaries.zip -C $HOME
+
+# 2. Create the data folder, start the server, create the database
+~\pgsql\bin\initdb.exe -D ~\pgdata -U postgres -A trust -E UTF8 --locale=C
+~\pgsql\bin\pg_ctl.exe start -D ~\pgdata -l ~\pgdata\server.log -w
+~\pgsql\bin\createdb.exe -U postgres permit_radar
+
+# 3. Python packages for the loader (a private "virtual environment")
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+`-A trust` means no password is asked for. That is acceptable only because
+the server listens on this PC alone; a hosted database will use a password.
+
+### Loading and updating
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\sync_local.ps1
+```
+
+That starts PostgreSQL if needed, pulls the newest `data/permits.csv` from
+GitHub, and runs `load-postgres`. Loading is safe to repeat: new permits are
+added, changed ones updated, identical ones left alone.
+
+To explore by hand: `~\pgsql\bin\psql.exe -U postgres permit_radar`, then for
+example `SELECT category, count(*) FROM permits_v GROUP BY 1 ORDER BY 2 DESC;`
+
+### The schema, in plain English
+
+The full definition, with comments, is in [sql/schema.sql](sql/schema.sql).
+
+| Table / view | One row per | What it is for |
+|---|---|---|
+| `counties` | county | Name, portal, and whether it publishes valuation and contractor |
+| `permit_categories` | category | Shared categories ("Roofing", "Solar & storage", ...) |
+| `permit_type_map` | county + permit type | Maps each county's own type names to a shared category and sector |
+| `permits` | county + permit number | The permits, with real dates and numbers |
+| `permits_v` (view) | permit | `permits` plus category, sector, issue month and county name; what queries should read |
+
+Choices worth knowing:
+
+- **The key is (county, permit number)**, because two counties can use the
+  same number.
+- **Categories live in a table, not in queries.** Each county names types
+  differently. Mapping them once (in `permit_radar/categories.py`) means
+  every chart and finding uses the same definition of "Roofing". An unmapped
+  type shows up as "Other" and the loader prints a warning.
+- **Lot size is stored as acres** (`lot_acres`). The county labels it "Lot Sq.
+  Ft.", but the values (0.14, 0.33, 5, 10) are clearly acres.
+- **Times are stored with a time zone.** The scraper runs both on a Pacific
+  time PC and on GitHub's UTC servers; from Nov 24, 2026 it records UTC.
+- **`data_level`** says whether a row has full detail or only the index basics,
+  so an analysis can include or exclude index-only rows deliberately.
+
 ## Storage
 
 `raw_documents` keeps every response exactly as fetched — gzipped, since an
@@ -299,9 +391,15 @@ permit_radar/
   cache.py           gzipped on-disk response cache
   db.py              SQLite schema and upserts
   export.py          filters, trade presets, CSV writer
+  snapshot.py        data/permits.csv: write, read, restore
+  categories.py      county type names -> shared categories; county facts
+  pg.py              load the snapshot into PostgreSQL
   sources/
     base.py          the contract a county adapter implements
     el_dorado.py     eTRAKiT adapter
+sql/schema.sql       PostgreSQL tables and view
+scripts/sync_local.ps1  start Postgres, git pull, load
+data/permits.csv     every permit, kept in git
 ```
 
 To add a county, subclass `sources.base.Source`, implement `discover_types`,

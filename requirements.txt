@@ -1,0 +1,4 @@
+# Only needed for load-postgres (and later the API). The scraper itself uses
+# the Python standard library alone, so the nightly GitHub job installs nothing.
+psycopg[binary]==3.3.9
+tzdata==2026.6        # time zones on Windows

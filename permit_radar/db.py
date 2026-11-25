@@ -121,7 +121,13 @@ PERMIT_FIELDS = (
 
 
 def _now():
-    return time.strftime("%Y-%m-%dT%H:%M:%S")
+    """Current time in UTC, e.g. 2026-11-24T23:15:00Z.
+
+    UTC because the scraper runs both on a Pacific-time PC and on GitHub's
+    UTC servers. (Rows written before Nov 24, 2026 have no "Z" and are
+    Pacific time; load-postgres knows this.)
+    """
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def connect(path):

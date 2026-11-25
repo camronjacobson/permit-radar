@@ -456,6 +456,119 @@ class DailyIssueDates(unittest.TestCase):
         self.assertEqual(records[0].issued_date, "2026-08-10")
 
 
+class Snapshot(unittest.TestCase):
+    """data/permits.csv must round-trip exactly, notes with newlines included."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.path = os.path.join(self.tmp, "permits.csv")
+        self.conn = db.init(":memory:")
+        values = {f: None for f in db.PERMIT_FIELDS}
+        values.update(permit_type="RESIDENTIAL", issued_date="2026-08-10",
+                      notes="line one\nline two, with a comma",
+                      data_level="detail")
+        db.upsert_permit(self.conn, "el_dorado", "0001", values)
+        self.conn.commit()
+
+    def tearDown(self):
+        import shutil
+        self.conn.close()
+        shutil.rmtree(self.tmp)
+
+    def test_round_trip_into_empty_database(self):
+        from permit_radar import snapshot
+        snapshot.write(self.conn, self.path)
+        fresh = db.init(":memory:")
+        self.assertEqual(snapshot.restore(fresh, self.path), 1)
+        before = dict(self.conn.execute("SELECT * FROM permits").fetchone())
+        after = dict(fresh.execute("SELECT * FROM permits").fetchone())
+        self.assertEqual(before, after)
+
+    def test_restore_never_touches_a_database_with_rows(self):
+        from permit_radar import snapshot
+        snapshot.write(self.conn, self.path)
+        self.assertEqual(snapshot.restore(self.conn, self.path), 0)
+
+    def test_identical_data_gives_identical_file(self):
+        from permit_radar import snapshot
+        snapshot.write(self.conn, self.path)
+        first = open(self.path, "rb").read()
+        snapshot.write(self.conn, self.path)
+        self.assertEqual(first, open(self.path, "rb").read())
+
+
+class Categories(unittest.TestCase):
+    def test_every_known_el_dorado_type_has_a_category(self):
+        from permit_radar.categories import TYPE_MAP
+        from permit_radar.sources.el_dorado import KNOWN_TYPES
+        self.assertEqual(set(KNOWN_TYPES) - set(TYPE_MAP["el_dorado"]), set())
+
+    def test_mapped_categories_exist(self):
+        from permit_radar.categories import CATEGORIES, TYPE_MAP
+        for types in TYPE_MAP.values():
+            for category, sector in types.values():
+                self.assertIn(category, CATEGORIES)
+                self.assertIn(sector, ("residential", "commercial", "public", "other"))
+
+
+class PostgresConversion(unittest.TestCase):
+    """Text from the snapshot -> proper Postgres types. No database needed."""
+
+    def test_dates_numbers_and_blanks(self):
+        import datetime as dt
+        from decimal import Decimal
+        from permit_radar import pg
+        self.assertEqual(pg.to_date("2026-08-10"), dt.date(2026, 8, 10))
+        self.assertIsNone(pg.to_date(None))
+        self.assertEqual(pg.to_number("0.33"), Decimal("0.33"))
+        self.assertIsNone(pg.to_number("N/A"))
+
+    def test_timestamps(self):
+        from zoneinfo import ZoneInfoNotFoundError
+        from permit_radar import pg
+        utc = pg.to_timestamp("2026-11-24T23:15:00Z")
+        self.assertEqual(utc.utcoffset().total_seconds(), 0)
+        try:
+            legacy = pg.to_timestamp("2026-08-22T15:11:45")
+        except ZoneInfoNotFoundError:
+            self.skipTest("no time-zone data (install tzdata, see requirements.txt)")
+        self.assertEqual(legacy.utcoffset().total_seconds(), -7 * 3600)  # PDT
+
+    def test_lot_size_is_stored_as_acres_and_old_rows_default_to_detail(self):
+        from decimal import Decimal
+        from permit_radar import pg
+        row = dict(zip(pg.PG_COLUMNS, pg.convert({
+            "county": "el_dorado", "permit_no": "1", "permit_type": "RESIDENTIAL",
+            "lot_sq_ft": "0.33", "first_seen_at": "2026-11-24T23:15:00Z",
+            "updated_at": "2026-11-24T23:15:00Z",
+        })))
+        self.assertEqual(row["lot_acres"], Decimal("0.33"))
+        self.assertEqual(row["data_level"], "detail")
+
+
+@unittest.skipUnless(os.environ.get("PERMIT_RADAR_TEST_DSN"),
+                     "set PERMIT_RADAR_TEST_DSN to a throwaway Postgres database")
+class PostgresLoad(unittest.TestCase):
+    """End-to-end load into a real (throwaway) Postgres database."""
+
+    def test_load_is_idempotent(self):
+        import tempfile
+        from permit_radar import pg, snapshot
+        conn = db.init(":memory:")
+        values = {f: None for f in db.PERMIT_FIELDS}
+        values.update(permit_type="RESIDENTIAL", issued_date="2026-08-10",
+                      data_level="index")
+        db.upsert_permit(conn, "el_dorado", "T-1", values)
+        path = os.path.join(tempfile.mkdtemp(), "permits.csv")
+        snapshot.write(conn, path)
+        dsn = os.environ["PERMIT_RADAR_TEST_DSN"]
+        first = pg.load(path, dsn=dsn, log=lambda m: None)
+        second = pg.load(path, dsn=dsn, log=lambda m: None)
+        self.assertEqual(second, (0, 0, 1))
+        self.assertIn(first[0] + first[1] + first[2], (1,))
+
+
 class Migration(unittest.TestCase):
     def test_old_database_gains_data_level(self):
         import sqlite3
