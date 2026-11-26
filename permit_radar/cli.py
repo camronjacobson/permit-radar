@@ -375,6 +375,16 @@ def cmd_viewer(args):
     )
     rows = export.query(conn, base)
 
+    # Early-stage leads: big projects applied for in the same window and not
+    # issued yet. They are the most valuable rows, and the issued filter
+    # above cannot see them.
+    early = export.Filter.from_preset(
+        "major-projects", counties=[args.county] if args.county else None,
+        issued_from=issued_from, issued_to=issued_to)
+    seen = {(r["county"], r["permit_no"]) for r in rows}
+    rows += [r for r in export.query(conn, early)
+             if not r["issued_date"] and (r["county"], r["permit_no"]) not in seen]
+
     # Tag each permit with the trade presets it belongs to, reusing the exact
     # filters the CSVs use so the viewer and the delivered files never disagree.
     preset_filters = {name: export.Filter.from_preset(name)
@@ -389,14 +399,20 @@ def cmd_viewer(args):
         permits.append({
             "n": row["permit_no"],
             "d": row["issued_date"] or "",
+            "ad": row["applied_date"] or "",
             "t": row["permit_type"] or "",
             "s": row["permit_subtype"] or "",
-            "st": row["status"] or "",
+            # Stage: the county's status where we have it (detail rows);
+            # otherwise ISSUED or APPLIED (applied, not approved yet).
+            "st": row["status"] or ("ISSUED" if row["issued_date"] else "APPLIED"),
             "a": row["site_address"] or "",
             "c": row["site_city"] or "",
             "z": row["site_zip"] or "",
             "apn": row["site_apn"] or "",
             "desc": (row["description"] or "")[:240],
+            "v": row["valuation"],
+            "k": row["contractor_name"] or "",
+            "ka": row["contractor_address"] or "",
             "u": row["source_url"] or "",
             "tr": trades,
         })
@@ -412,11 +428,13 @@ def cmd_viewer(args):
         "issued_to": issued_to,
         "generated_at": _dt.datetime.now().strftime("%d %b %Y, %H:%M"),
         "note": (
-            "Since November 2026 El Dorado County's permit pages need a "
-            "login, so status and staff notes are blank on newer permits. "
-            "Subtype, description, city and ZIP (and job value and "
-            "contractor, in the CSV files) come from the county's public "
-            "printable permit instead."
+            "APPLIED rows are big projects (new homes, ADUs, pools, "
+            "commercial) still in plan review: the county has not approved "
+            "them yet, so subcontractors and suppliers still have a shot. "
+            "ISSUED means the permit was issued; on newer permits the county "
+            "does not show whether it has since been finaled. Job value is "
+            "the value declared on the permit. Contractor and job value come "
+            "from the county's public printable permit."
         ),
         "trades": [
             {"slug": name,

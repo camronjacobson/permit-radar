@@ -205,10 +205,12 @@ type, which the index still gives, so they keep working.
 python -m permit_radar viewer --county el_dorado --days 30 --out permit-radar.html
 ```
 
-One self-contained HTML file (~270 KB for 785 permits) with the whole window
-in it: search across address, city, permit number, APN and description; filter
-by trade chip and status; sort; and click any permit number through to the
-county's own record. No server, no build step, no network access at runtime —
+One self-contained HTML file with the whole window in it: every permit
+issued in the window, plus big projects **applied for** in the window and not
+approved yet (stage `APPLIED`, the early leads). It shows job value and
+contractor; search covers address, city, contractor, permit number, APN and
+description; filter by trade chip and stage; sort by date, job value, city or
+type; and click any permit number through to the county's printable permit. No server, no build step, no network access at runtime —
 it can be emailed, opened from a USB stick, dropped on any static host, or
 published as an Artifact for a shareable link.
 

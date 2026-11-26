@@ -1,3 +1,5 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Permit Radar</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -22,6 +24,7 @@
     --st-closed:  #6B7C85;
     --st-expired: #9A4A2F;
     --st-other:   #6B5E8A;
+    --st-applied: #A0522D;
     --shadow: 0 1px 2px rgba(20, 32, 42, .06), 0 4px 16px rgba(20, 32, 42, .05);
     --radius: 3px;
   }
@@ -43,6 +46,7 @@
       --st-closed:  #8B9CA5;
       --st-expired: #DC8F6E;
       --st-other:   #A797CC;
+      --st-applied: #E8935F;
       --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 4px 18px rgba(0, 0, 0, .3);
     }
   }
@@ -63,6 +67,7 @@
     --st-closed:  #8B9CA5;
     --st-expired: #DC8F6E;
     --st-other:   #A797CC;
+    --st-applied: #E8935F;
     --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 4px 18px rgba(0, 0, 0, .3);
   }
 
@@ -392,6 +397,15 @@
     text-transform: uppercase;
   }
 
+  td.value {
+    text-align: right;
+    font-weight: 600;
+  }
+
+  .contractor { font-weight: 600; font-size: 13.5px; }
+  .contractor-sub { font-size: 12.5px; color: var(--ink-2); }
+  .none { color: var(--ink-2); font-size: 13px; }
+
   td.desc {
     max-width: 380px;
     font-size: 13.5px;
@@ -457,7 +471,7 @@
     </div>
     <div class="masthead-meta">
       <div><b id="m-county"></b></div>
-      <div>Issued <b id="m-window"></b></div>
+      <div>Issued or applied <b id="m-window"></b></div>
       <div>Generated <b id="m-generated"></b></div>
     </div>
   </header>
@@ -468,13 +482,14 @@
     <div class="control-row">
       <label class="field-label" for="q">Search</label>
       <input type="search" id="q"
-             placeholder="Address, city, permit number, APN, description…">
-      <label class="field-label" for="status" style="width:auto">Status</label>
-      <select id="status"><option value="">All statuses</option></select>
+             placeholder="Address, city, contractor, permit number, description…">
+      <label class="field-label" for="status" style="width:auto">Stage</label>
+      <select id="status"><option value="">All stages</option></select>
       <label class="field-label" for="sort" style="width:auto">Sort</label>
       <select id="sort">
-        <option value="issued-desc">Newest issued</option>
-        <option value="issued-asc">Oldest issued</option>
+        <option value="issued-desc">Newest first</option>
+        <option value="issued-asc">Oldest first</option>
+        <option value="value">Highest job value</option>
         <option value="city">City</option>
         <option value="type">Permit type</option>
       </select>
@@ -495,11 +510,13 @@
     <table>
       <thead>
         <tr>
-          <th>Status</th>
+          <th>Stage</th>
           <th>Permit</th>
-          <th>Issued</th>
+          <th>Date</th>
           <th>Site</th>
           <th>Type</th>
+          <th style="text-align:right">Job value</th>
+          <th>Contractor</th>
           <th>Description</th>
         </tr>
       </thead>
@@ -530,6 +547,7 @@
   var TRADES  = PAYLOAD.trades;
 
   var STATUS_COLOR = {
+    APPLIED: "var(--st-applied)",
     ISSUED:  "var(--st-issued)",
     FINALED: "var(--st-finaled)",
     CLOSED:  "var(--st-closed)",
@@ -554,6 +572,20 @@
     return p[1] + "/" + p[2] + "/" + p[0].slice(2);
   }
 
+  // Issued date, or the application date for projects not issued yet.
+  function when(p) { return p.d || p.ad || ""; }
+
+  function fmtMoney(v) {
+    if (v == null || v === "") { return null; }
+    return "$" + Math.round(Number(v)).toLocaleString("en-US");
+  }
+
+  function fmtMoneyShort(v) {
+    if (v >= 1e6) { return "$" + (v / 1e6).toFixed(1) + "M"; }
+    if (v >= 1e3) { return "$" + Math.round(v / 1e3) + "K"; }
+    return "$" + Math.round(v);
+  }
+
   // -- header ---------------------------------------------------------------
 
   $("m-county").textContent    = PAYLOAD.county;
@@ -562,15 +594,23 @@
   $("m-generated").textContent = PAYLOAD.generated_at;
 
   function buildStats() {
-    var cities = {}, issued = 0, thisWeek = 0;
+    var cities = {}, issued = 0, thisWeek = 0, total = 0, withK = 0;
+    var early = 0, earlyValue = 0;
     var weekAgo = new Date(PAYLOAD.issued_to + "T00:00:00");
     weekAgo.setDate(weekAgo.getDate() - 7);
     var cut = weekAgo.toISOString().slice(0, 10);
 
     PERMITS.forEach(function (p) {
       if (p.c) { cities[p.c] = (cities[p.c] || 0) + 1; }
-      if (p.st === "ISSUED") { issued++; }
-      if (p.d >= cut) { thisWeek++; }
+      if (p.st === "APPLIED") {
+        early++;
+        if (p.v) { earlyValue += Number(p.v); }
+      } else {
+        issued++;
+        if (p.d >= cut) { thisWeek++; }
+      }
+      if (p.v) { total += Number(p.v); }
+      if (p.k) { withK++; }
     });
 
     var topCity = Object.keys(cities).sort(function (a, b) {
@@ -578,16 +618,16 @@
     })[0] || "—";
 
     var items = [
-      { label: "Permits", value: PERMITS.length,
-        sub: "issued in window" },
-      { label: "Last 7 days", value: thisWeek,
-        sub: "newly issued" },
-      { label: "Still open", value: issued,
-        sub: "status ISSUED, work in flight" },
+      { label: "Early leads", value: early,
+        sub: "applied, not approved · " + fmtMoneyShort(earlyValue) },
+      { label: "Issued", value: issued,
+        sub: thisWeek + " in the last 7 days" },
       { label: "Communities", value: Object.keys(cities).length,
         sub: "busiest: " + topCity.toLowerCase() },
-      { label: "Trades", value: TRADES.length,
-        sub: "export categories" }
+      { label: "Job value", value: fmtMoneyShort(total),
+        sub: "total declared, all permits" },
+      { label: "Contractors", value: withK,
+        sub: "permits with contractor named" }
     ];
 
     $("stats").innerHTML = items.map(function (it) {
@@ -641,7 +681,7 @@
 
     if (state.q) {
       var hay = (p.n + " " + p.a + " " + p.c + " " + p.z + " " + p.apn + " " +
-                 p.t + " " + p.s + " " + p.desc).toLowerCase();
+                 p.t + " " + p.s + " " + p.desc + " " + p.k).toLowerCase();
       var terms = state.q.toLowerCase().split(/\s+/);
       for (var j = 0; j < terms.length; j++) {
         if (terms[j] && hay.indexOf(terms[j]) === -1) { return false; }
@@ -653,11 +693,13 @@
   function sorted(list) {
     var out = list.slice();
     if (state.sort === "issued-asc") {
-      out.sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
+      out.sort(function (a, b) { return when(a).localeCompare(when(b)); });
+    } else if (state.sort === "value") {
+      out.sort(function (a, b) { return (Number(b.v) || 0) - (Number(a.v) || 0); });
     } else if (state.sort === "city") {
       out.sort(function (a, b) {
         return (a.c || "").localeCompare(b.c || "") ||
-               (b.d || "").localeCompare(a.d || "");
+               when(b).localeCompare(when(a));
       });
     } else if (state.sort === "type") {
       out.sort(function (a, b) {
@@ -665,7 +707,7 @@
                (a.s || "").localeCompare(b.s || "");
       });
     } else {
-      out.sort(function (a, b) { return a.d < b.d ? 1 : a.d > b.d ? -1 : 0; });
+      out.sort(function (a, b) { return when(b).localeCompare(when(a)); });
     }
     return out;
   }
@@ -683,10 +725,16 @@
         esc(p.st || "—") + "</span></span></td>" +
       '<td class="permit mono"><a href="' + esc(p.u) +
         '" target="_blank" rel="noopener noreferrer">' + esc(p.n) + "</a></td>" +
-      '<td class="mono">' + fmtDate(p.d) + "</td>" +
+      '<td class="mono">' + (p.d ? fmtDate(p.d)
+        : fmtDate(p.ad) + '<div class="type-sub">applied</div>') + "</td>" +
       "<td>" + site + "</td>" +
       '<td><div class="type-main">' + esc(p.t) + "</div>" +
         '<div class="type-sub">' + esc(p.s) + "</div></td>" +
+      '<td class="mono value">' + (fmtMoney(p.v) ? esc(fmtMoney(p.v))
+        : '<span class="none">—</span>') + "</td>" +
+      "<td>" + (p.k ? '<div class="contractor">' + esc(p.k) + "</div>" +
+        '<div class="contractor-sub">' + esc(p.ka) + "</div>"
+        : '<span class="none">not listed</span>') + "</td>" +
       '<td class="desc">' + esc(p.desc || "—") + "</td>" +
     "</tr>";
   }
