@@ -61,7 +61,38 @@ EXPORT_COLUMNS = (
 # RESIDENTIAL and COMMERCIAL, only reveal the actual job in the subtype, which
 # is why those presets constrain both columns and exclude the trade-specific
 # types that would otherwise flood the result.
+# What the county puts in the contractor field when there is no contractor.
+# Treated the same as a blank by needs_builder().
+PLACEHOLDER_CONTRACTORS = {"", "NA", "N A", "N/A", "NONE", "TBD", "UNKNOWN",
+                           "OWNER", "OWNER BUILDER", "OWNER-BUILDER", "O/B", "OB"}
+
+
+def needs_builder(row):
+    """True for a big project whose permit names no contractor.
+
+    These are the leads for a general contractor: the owner may be building
+    it themselves or may still be choosing a builder. Only rows read from the
+    printable permit count; an index-only row has no contractor field at all,
+    so a blank there means "not looked up", not "no contractor".
+    """
+    if row["data_level"] != "print":
+        return False
+    if (row["permit_type"] or "").upper() not in MAJOR_PROJECT_TYPES:
+        return False
+    name = " ".join((row["contractor_name"] or "").upper().replace(".", " ").split())
+    return name in PLACEHOLDER_CONTRACTORS
+
+
 PRESETS = {
+    "needs-builder": {
+        # For general contractors: big projects with no contractor named,
+        # issued in the window or applied for in it and not issued yet.
+        "types": list(MAJOR_PROJECT_TYPES),
+        "date_field": "latest_date",
+        "needs_builder": True,
+        "description": "Big projects with no contractor named yet "
+                       "(for general contractors)",
+    },
     "major-projects": {
         # The early-stage list: big projects by the date they were APPLIED
         # for, issued or not. A project that is applied for but not yet
@@ -137,13 +168,15 @@ class Filter:
                  type_contains=None, subtype_contains=None, any_contains=None,
                  exclude_types=None, keywords=None, statuses=None,
                  min_valuation=None, require_issued=True, types=None,
-                 date_field="issued_date"):
+                 date_field="issued_date", needs_builder=False):
         self.counties = [c.lower() for c in (counties or [])]
         # The date window (issued_from .. issued_to) applies to date_field:
         # the issue date for the trade lists, the application date for
-        # major-projects.
-        if date_field not in ("issued_date", "applied_date"):
+        # major-projects, and for needs-builder the issue date or, for a
+        # project not issued yet, the application date ("latest_date").
+        if date_field not in ("issued_date", "applied_date", "latest_date"):
             raise ValueError(f"unknown date field {date_field!r}")
+        self.needs_builder = needs_builder
         self.date_field = date_field
         self.issued_from = issued_from
         self.issued_to = issued_to
@@ -173,6 +206,7 @@ class Filter:
             "exclude_types": list(preset.get("exclude_types", [])),
             "types": list(preset.get("types", [])),
             "date_field": preset.get("date_field", "issued_date"),
+            "needs_builder": preset.get("needs_builder", False),
         }
         for key, value in overrides.items():
             if not value:
@@ -192,8 +226,11 @@ class Filter:
         if self.counties and (row["county"] or "").lower() not in self.counties:
             return False
 
-        when = row[self.date_field]
-        if self.date_field == "applied_date":
+        if self.date_field == "latest_date":
+            when = row["issued_date"] or row["applied_date"]
+        else:
+            when = row[self.date_field]
+        if self.date_field in ("applied_date", "latest_date"):
             # Early-stage list: the application date must be known.
             if not when:
                 return False
@@ -209,6 +246,9 @@ class Filter:
             return False
 
         if self.types and ptype not in self.types:
+            return False
+
+        if self.needs_builder and not needs_builder(row):
             return False
 
         if any(bad in ptype for bad in self.exclude_types):
@@ -247,8 +287,10 @@ class Filter:
 
 def query(conn, filt):
     """Return matching rows, newest first (by the filter's own date)."""
+    order = ("COALESCE(issued_date, applied_date)" if filt.date_field == "latest_date"
+             else filt.date_field)
     rows = conn.execute(
-        f"SELECT * FROM permits ORDER BY {filt.date_field} DESC, permit_no DESC"
+        f"SELECT * FROM permits ORDER BY {order} DESC, permit_no DESC"
     ).fetchall()
     return [r for r in rows if filt.matches(r)]
 

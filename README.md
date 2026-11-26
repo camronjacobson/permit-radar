@@ -75,7 +75,7 @@ from the county's search page, but that page now needs a login too.)
 | `enrich` | Fill in job value and contractor for stored permits that lack them |
 | `match-licenses` | Add contractor phone, license number and license type from the state license board |
 | `export` | Write a filtered CSV |
-| `export-all` | Write one CSV per preset, plus a manifest |
+| `export-all` | Write one CSV per preset (including `needs-builder.csv` for general contractors), plus a manifest |
 | `viewer` | Build a shareable self-contained HTML browser |
 | `reparse` | Rebuild permits from stored raw pages, no network |
 | `snapshot` | Write every permit to `data/permits.csv` |
@@ -260,10 +260,23 @@ python -m permit_radar viewer --county el_dorado --days 30 --out permit-radar.ht
 
 One self-contained HTML file with the whole window in it: every permit
 issued in the window, plus big projects **applied for** in the window and not
-approved yet (stage `APPLIED`, the early leads). It shows job value and
-contractor; search covers address, city, contractor, permit number, APN and
-description; filter by trade chip and stage; sort by date, job value, city or
-type; and click any permit number through to the county's printable permit. No server, no build step, no network access at runtime —
+approved yet (the early leads). It has two views, one per audience; add
+`#projects` or `#builders` to the file's address to open straight to one.
+
+- **Find projects** (`#projects`), for general contractors: big projects
+  whose permit names no contractor, so the owner may be building it
+  themselves or still choosing a builder. Job value leads each row; filter by
+  town, size and stage (in plan review or issued). Owner names are not
+  public, so it gives the address and parcel number. The same list is
+  `needs-builder.csv` (rule: `export.needs_builder`, big-project types only,
+  printable-permit rows only, contractor blank or a placeholder like "NA").
+- **Find builders** (`#builders`), for suppliers and subcontractors: one row
+  per contractor with phone, license, number of permits, total job value,
+  towns and how many projects are still in plan review; click a builder to
+  see their permits. Filter by trade chip, town and search. "By permit"
+  switches to the full permit table.
+
+Every permit number opens the county's printable permit. No server, no build step, no network access at runtime —
 it can be emailed, opened from a USB stick, dropped on any static host, or
 published as an Artifact for a shareable link.
 

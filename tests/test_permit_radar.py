@@ -826,6 +826,43 @@ class MergePages(unittest.TestCase):
         self.assertIsNone(merge_pages(None, None))
 
 
+class NeedsBuilder(unittest.TestCase):
+    """The general-contractor list: big projects with no contractor named."""
+
+    def _row(self, **kw):
+        row = _row(data_level="print", contractor_name=None,
+                   permit_type="RESIDENTIAL", issued_date=None,
+                   applied_date="2026-11-20")
+        row.update(kw)
+        return row
+
+    def test_blank_or_placeholder_contractor_counts(self):
+        for name in (None, "", "NA", "N/A", "None", "owner builder", "TBD"):
+            self.assertTrue(export.needs_builder(self._row(contractor_name=name)), name)
+
+    def test_named_contractor_does_not(self):
+        self.assertFalse(export.needs_builder(self._row(contractor_name="EXAMPLE ROOFING")))
+
+    def test_small_permit_types_do_not(self):
+        self.assertFalse(export.needs_builder(
+            self._row(permit_type="ONLINE RESIDENTIAL ROOF REPLACEMENT")))
+
+    def test_rows_never_looked_up_do_not(self):
+        # An index-only row has no contractor field at all: blank means
+        # "not looked up", not "no contractor".
+        self.assertFalse(export.needs_builder(self._row(data_level="index")))
+        self.assertFalse(export.needs_builder(self._row(data_level="detail")))
+
+    def test_preset_window_uses_issue_or_application_date(self):
+        filt = export.Filter.from_preset("needs-builder", issued_from="2026-11-12",
+                                         issued_to="2026-11-26")
+        self.assertTrue(filt.matches(self._row()))                   # applied in window
+        self.assertTrue(filt.matches(self._row(applied_date="2026-09-01",
+                                               issued_date="2026-11-15")))
+        self.assertFalse(filt.matches(self._row(applied_date="2026-09-01")))
+        self.assertFalse(filt.matches(self._row(contractor_name="EXAMPLE ROOFING")))
+
+
 class Migration(unittest.TestCase):
     def test_old_database_gains_data_level(self):
         import sqlite3

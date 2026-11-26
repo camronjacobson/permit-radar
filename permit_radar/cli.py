@@ -496,6 +496,8 @@ def cmd_viewer(args):
             "lc": row["license_classes"] or "",
             "ls": row["license_status"] or "",
             "lm": row["license_match"] or "",
+            # Big project with no contractor named: the "Find projects" view.
+            "nb": export.needs_builder(row),
             "u": row["source_url"] or "",
             "tr": trades,
         })
@@ -539,7 +541,9 @@ def cmd_viewer(args):
             {"slug": name,
              "label": name.replace("-", " "),
              "count": counts[name]}
+            # needs-builder has its own view, so it is not a trade chip.
             for name in sorted(export.PRESETS, key=lambda n: -counts[n])
+            if name != "needs-builder"
         ],
         "permits": permits,
     }

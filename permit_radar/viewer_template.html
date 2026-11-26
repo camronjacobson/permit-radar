@@ -455,15 +455,245 @@
     padding: 11px 14px;
   }
 
+  .stack { display: flex; flex-direction: column; gap: 20px; }
+
+  /* ---- view switch: one page, two audiences ---- */
+
+  .views {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+
+  .view-tab {
+    font: inherit;
+    color: var(--ink-2);
+    background: var(--surface-2);
+    border: none;
+    border-bottom: 4px solid transparent;
+    text-align: left;
+    padding: 14px 18px 12px;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .view-tab + .view-tab { border-left: 1px solid var(--line); }
+
+  .view-tab .t {
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 23px;
+    font-weight: 700;
+    letter-spacing: .02em;
+    color: var(--ink);
+  }
+
+  .view-tab .d { font-size: 14px; }
+
+  .view-tab[aria-selected="true"] {
+    background: var(--surface);
+    border-bottom-color: var(--accent-mark);
+    color: var(--ink);
+  }
+
+  .view-tab:hover .t { color: var(--accent); }
+  .view-tab:focus-visible, .seg button:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .lede {
+    max-width: 72ch;
+    margin: 0;
+    font-size: 15.5px;
+    color: var(--ink-2);
+  }
+
+  .lede b { color: var(--ink); }
+
+  /* ---- "Find projects": the job value leads each row ---- */
+
+  .projects {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+
+  .project {
+    display: grid;
+    grid-template-columns: 170px minmax(0, 1.3fr) minmax(0, 1fr) 150px;
+    gap: 6px 22px;
+    padding: 16px 18px;
+    border-bottom: 1px solid var(--line-soft);
+    align-items: start;
+  }
+
+  .project:last-child { border-bottom: none; }
+
+  .project .money {
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: .01em;
+  }
+
+  .project .money.unknown {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink-3);
+    padding-top: 8px;
+  }
+
+  .project .what { font-weight: 600; font-size: 16px; }
+  .project .what-sub { font-size: 14px; color: var(--ink-2); }
+  .project .where { font-weight: 600; }
+  .project .where-sub { font-size: 13.5px; color: var(--ink-2); }
+
+  .project .when { font-size: 13.5px; color: var(--ink-2); }
+  .project .when a { color: var(--accent); }
+
+  .stage-tag {
+    display: inline-block;
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: .04em;
+    color: var(--sc);
+    border-left: 3px solid var(--sc);
+    padding-left: 8px;
+    margin-bottom: 3px;
+  }
+
+  /* ---- "Find builders" ---- */
+
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+
+  .seg button {
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink-2);
+    background: var(--surface-2);
+    border: none;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+
+  .builders {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+  }
+
+  .builder { border-bottom: 1px solid var(--line-soft); }
+  .builder:last-child { border-bottom: none; }
+
+  .builder summary {
+    list-style: none;
+    cursor: pointer;
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) 90px 130px minmax(0, 1fr) 22px;
+    gap: 6px 20px;
+    padding: 14px 18px;
+    align-items: start;
+  }
+
+  .builder summary::-webkit-details-marker { display: none; }
+  .builder summary:hover { background: var(--surface-2); }
+
+  .builder .bname { font-weight: 600; font-size: 15.5px; }
+  .builder .num {
+    font-family: "IBM Plex Mono", monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 15px;
+    text-align: right;
+  }
+  .builder .num small {
+    display: block;
+    font-family: "Source Sans 3", sans-serif;
+    font-size: 12.5px;
+    color: var(--ink-3);
+  }
+  .builder .areas { font-size: 13.5px; color: var(--ink-2); }
+  .builder .early { color: var(--st-applied); font-weight: 600; }
+
+  .builder .chev {
+    width: 10px; height: 10px; margin-top: 6px;
+    border-right: 2px solid var(--ink-3);
+    border-bottom: 2px solid var(--ink-3);
+    transform: rotate(45deg);
+    transition: transform .15s ease;
+  }
+  .builder[open] .chev { transform: rotate(225deg); margin-top: 10px; }
+
+  .builder-jobs {
+    margin: 0 18px 16px;
+    border-top: 1px dashed var(--line);
+    padding-top: 8px;
+  }
+
+  .builder-jobs table { min-width: 0; }
+  .builder-jobs td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
+  .builder-jobs tr:last-child td { border-bottom: none; }
+  .builder-jobs tr:hover { background: none; }
+  .builder-jobs a { color: var(--accent); }
+
+  .builder-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) 90px 130px minmax(0, 1fr) 22px;
+    gap: 6px 20px;
+    padding: 9px 18px;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--line);
+    font-family: "Barlow Condensed", sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: .03em;
+    color: var(--ink-2);
+  }
+  .builder-head .r { text-align: right; }
+
+  [hidden] { display: none !important; }
+
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; animation: none !important; }
   }
 
+  @media (max-width: 860px) {
+    .project { grid-template-columns: 1fr; gap: 4px; }
+    .project .money { font-size: 30px; }
+    .builder summary { grid-template-columns: minmax(0, 1fr) 80px 22px; }
+    .builder summary .hide-sm, .builder-head { display: none; }
+  }
+
   @media (max-width: 720px) {
     h1 { font-size: 31px; }
-    .wrap { padding: 20px 14px 48px; }
+    .wrap { padding: 20px 16px 48px; }
     .masthead-meta { text-align: left; }
     .field-label { width: auto; }
+    .views { grid-template-columns: 1fr; }
+    .view-tab + .view-tab { border-left: none; border-top: 1px solid var(--line); }
   }
 </style>
 
@@ -476,67 +706,139 @@
     <div class="masthead-meta">
       <div><b id="m-county"></b></div>
       <div>Issued or applied <b id="m-window"></b></div>
-      <div>Generated <b id="m-generated"></b></div>
+      <div>Updated <b id="m-generated"></b></div>
     </div>
   </header>
 
-  <section class="stats" id="stats" aria-label="Summary"></section>
+  <nav class="views" role="tablist" aria-label="Who is this for">
+    <button class="view-tab" role="tab" id="tab-projects" aria-controls="view-projects"
+            data-view="projects" type="button">
+      <span class="t">Find projects</span>
+      <span class="d">For general contractors: big jobs with no builder named yet</span>
+    </button>
+    <button class="view-tab" role="tab" id="tab-builders" aria-controls="view-builders"
+            data-view="builders" type="button">
+      <span class="t">Find builders</span>
+      <span class="d">For suppliers and subcontractors: who is busy, and how to reach them</span>
+    </button>
+  </nav>
 
-  <section class="controls" aria-label="Filters">
-    <div class="control-row">
-      <label class="field-label" for="q">Search</label>
-      <input type="search" id="q"
-             placeholder="Address, city, contractor, license type, permit number…">
-      <label class="field-label" for="status" style="width:auto">Stage</label>
-      <select id="status"><option value="">All stages</option></select>
-      <label class="field-label" for="sort" style="width:auto">Sort</label>
-      <select id="sort">
-        <option value="issued-desc">Newest first</option>
-        <option value="issued-asc">Oldest first</option>
-        <option value="value">Highest job value</option>
-        <option value="city">City</option>
-        <option value="type">Permit type</option>
-      </select>
-    </div>
-    <div class="control-row">
-      <span class="field-label">Trade</span>
-      <div class="chips" id="chips"></div>
-      <button class="btn-reset" id="reset" type="button">Clear all</button>
+  <!-- ============ Find projects (general contractors) ============ -->
+  <section id="view-projects" role="tabpanel" aria-labelledby="tab-projects">
+    <div class="stack">
+      <p class="lede" id="p-lede"></p>
+
+      <section class="controls" aria-label="Filter projects">
+        <div class="control-row">
+          <label class="field-label" for="p-area">Area</label>
+          <select id="p-area"><option value="">Everywhere</option></select>
+          <label class="field-label" for="p-size" style="width:auto">Size</label>
+          <select id="p-size">
+            <option value="0">Any size</option>
+            <option value="50000">$50K and up</option>
+            <option value="100000">$100K and up</option>
+            <option value="250000">$250K and up</option>
+          </select>
+          <label class="field-label" for="p-stage" style="width:auto">Stage</label>
+          <select id="p-stage">
+            <option value="">Any stage</option>
+            <option value="APPLIED">In plan review</option>
+            <option value="ISSUED">Approved and issued</option>
+          </select>
+          <label class="field-label" for="p-sort" style="width:auto">Sort</label>
+          <select id="p-sort">
+            <option value="value">Biggest first</option>
+            <option value="date">Newest first</option>
+          </select>
+        </div>
+        <div class="control-row">
+          <label class="field-label" for="p-q">Search</label>
+          <input type="search" id="p-q" placeholder="Street, town, ADU, addition, pool…">
+        </div>
+      </section>
+
+      <div class="result-bar">
+        <div class="result-count"><em id="p-count">0</em> projects</div>
+        <div class="masthead-meta" id="p-total"></div>
+      </div>
+
+      <ol class="projects" id="p-list"></ol>
+      <div class="empty" id="p-empty" hidden>
+        <strong>No projects match</strong>
+        Widen the area or size, or clear the search.
+      </div>
+
+      <p class="note">
+        Owner names are not published by the county, so this list gives the
+        property address. A letter to the address, or a call to the designer
+        or architect on the plans, is the usual way in. Each permit number
+        opens the county's own record.
+      </p>
     </div>
   </section>
 
-  <div class="result-bar">
-    <div class="result-count"><em id="count">0</em> permits shown</div>
-    <div class="masthead-meta" id="active-filters"></div>
-  </div>
+  <!-- ============ Find builders (suppliers, subcontractors) ============ -->
+  <section id="view-builders" role="tabpanel" aria-labelledby="tab-builders" hidden>
+    <div class="stack">
+      <section class="stats" id="stats" aria-label="Summary"></section>
 
-  <div class="table-scroll">
-    <table>
-      <thead>
-        <tr>
-          <th>Stage</th>
-          <th>Permit</th>
-          <th>Date</th>
-          <th>Site</th>
-          <th>Type</th>
-          <th style="text-align:right">Job value</th>
-          <th>Contractor</th>
-          <th>Description</th>
-        </tr>
-      </thead>
-      <tbody id="rows"></tbody>
-    </table>
-    <div class="empty" id="empty" hidden>
-      <strong>No permits match</strong>
-      Try clearing a trade filter or widening your search.
+      <section class="controls" aria-label="Filter builders">
+        <div class="control-row">
+          <label class="field-label" for="q">Search</label>
+          <input type="search" id="q"
+                 placeholder="Builder, phone, license type, street, town…">
+          <label class="field-label" for="b-area" style="width:auto">Area</label>
+          <select id="b-area"><option value="">Everywhere</option></select>
+          <label class="field-label" for="sort" style="width:auto">Sort</label>
+          <select id="sort"></select>
+        </div>
+        <div class="control-row">
+          <span class="field-label">Trade</span>
+          <div class="chips" id="chips"></div>
+          <button class="btn-reset" id="reset" type="button">Clear all</button>
+        </div>
+      </section>
+
+      <div class="result-bar">
+        <div class="result-count"><em id="count">0</em> <span id="count-noun">builders</span></div>
+        <div class="seg" role="group" aria-label="Show">
+          <button type="button" data-mode="builders" aria-pressed="true">By builder</button>
+          <button type="button" data-mode="permits" aria-pressed="false">By permit</button>
+        </div>
+      </div>
+
+      <div class="builders" id="b-list"></div>
+
+      <div class="table-scroll" id="t-wrap" hidden>
+        <table>
+          <thead>
+            <tr>
+              <th>Stage</th>
+              <th>Permit</th>
+              <th>Date</th>
+              <th>Site</th>
+              <th>Type</th>
+              <th style="text-align:right">Job value</th>
+              <th>Contractor</th>
+              <th>Description</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+
+      <div class="empty" id="empty" hidden>
+        <strong>Nothing matches</strong>
+        Clear a trade or the search to see more.
+      </div>
     </div>
-  </div>
+  </section>
 
   <p class="note" id="gap-note"></p>
 
   <footer>
-    <span>Source: El Dorado County eTRAKiT public permit portal. Records are
-      public data published by the county.</span>
+    <span>Source: El Dorado County public permit records and the California
+      Contractors State License Board.</span>
     <span id="foot-count"></span>
   </footer>
 </div>
@@ -549,6 +851,7 @@
   var PAYLOAD = JSON.parse(document.getElementById("permit-data").textContent);
   var PERMITS = PAYLOAD.permits;
   var TRADES  = PAYLOAD.trades;
+  var CLASS_NAMES = PAYLOAD.class_names || {};
 
   var STATUS_COLOR = {
     APPLIED: "var(--st-applied)",
@@ -558,8 +861,6 @@
     EXPIRED: "var(--st-expired)",
     VOID:    "var(--st-expired)"
   };
-
-  var state = { q: "", trades: [], status: "", sort: "issued-desc" };
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -576,38 +877,6 @@
     return p[1] + "/" + p[2] + "/" + p[0].slice(2);
   }
 
-  var CLASS_NAMES = PAYLOAD.class_names || {};
-
-  // "B, C-39" -> "B General Building, C-39 Roofing"
-  function classText(codes) {
-    return (codes || "").split(",").map(function (c) {
-      c = c.trim();
-      return CLASS_NAMES[c] ? c + " " + CLASS_NAMES[c] : c;
-    }).join(", ");
-  }
-
-  function contractorHtml(p) {
-    if (!p.k) { return '<span class="none">not listed</span>'; }
-    var out = '<div class="contractor">' + esc(p.k) + "</div>";
-    if (p.ph) {
-      out += '<div class="contractor-phone"><a href="tel:' +
-             esc(p.ph.replace(/[^0-9+]/g, "")) + '">' + esc(p.ph) + "</a></div>";
-    }
-    out += '<div class="contractor-sub">' + esc(p.ka) + "</div>";
-    if (p.lic) {
-      out += '<div class="license" title="Matched to the state license by ' +
-             esc(p.lm) + '">Lic. ' + esc(p.lic) +
-             (p.lc ? " · " + esc(classText(p.lc)) : "") + "</div>";
-      if (p.ls && p.ls.toUpperCase() !== "CLEAR") {
-        out += '<div class="license-warn">License: ' + esc(p.ls) + "</div>";
-      }
-    }
-    return out;
-  }
-
-  // Issued date, or the application date for projects not issued yet.
-  function when(p) { return p.d || p.ad || ""; }
-
   function fmtMoney(v) {
     if (v == null || v === "") { return null; }
     return "$" + Math.round(Number(v)).toLocaleString("en-US");
@@ -619,15 +888,201 @@
     return "$" + Math.round(v);
   }
 
+  // Issued date, or the application date for projects not issued yet.
+  function when(p) { return p.d || p.ad || ""; }
+
+  function titleCase(s) {
+    return (s || "").toLowerCase().replace(/\b[a-z]/g, function (c) {
+      return c.toUpperCase();
+    });
+  }
+
+  // "B, C-39" -> "B General Building, C-39 Roofing"
+  function classText(codes) {
+    return (codes || "").split(",").map(function (c) {
+      c = c.trim();
+      return CLASS_NAMES[c] ? c + " " + CLASS_NAMES[c] : c;
+    }).join(", ");
+  }
+
+  function terms(q) { return q.toLowerCase().split(/\s+/).filter(Boolean); }
+
+  function hits(hay, words) {
+    hay = hay.toLowerCase();
+    for (var i = 0; i < words.length; i++) {
+      if (hay.indexOf(words[i]) === -1) { return false; }
+    }
+    return true;
+  }
+
+  function permitHay(p) {
+    return [p.n, p.a, p.c, p.z, p.apn, p.t, p.s, p.desc, p.k, p.ph, p.lic,
+            classText(p.lc)].join(" ");
+  }
+
+  function fillAreas(select, list) {
+    var seen = {};
+    list.forEach(function (p) { if (p.c) { seen[p.c] = (seen[p.c] || 0) + 1; } });
+    Object.keys(seen).sort().forEach(function (c) {
+      var o = document.createElement("option");
+      o.value = c;
+      o.textContent = titleCase(c) + " (" + seen[c] + ")";
+      select.appendChild(o);
+    });
+  }
+
+  function stageTag(p) {
+    var label = p.st === "APPLIED" ? "In plan review" : titleCase(p.st);
+    return '<span class="stage-tag" style="--sc:' +
+           (STATUS_COLOR[p.st] || "var(--st-other)") + '">' + esc(label) + "</span>";
+  }
+
   // -- header ---------------------------------------------------------------
 
   $("m-county").textContent    = PAYLOAD.county;
   $("m-window").textContent    = fmtDate(PAYLOAD.issued_from) + " – " +
                                  fmtDate(PAYLOAD.issued_to);
   $("m-generated").textContent = PAYLOAD.generated_at;
+  $("gap-note").textContent    = PAYLOAD.note;
+
+  // -- view switch (the URL hash makes each view shareable) ------------------
+
+  var VIEWS = ["projects", "builders"];
+
+  function showView(name, push) {
+    if (VIEWS.indexOf(name) === -1) { name = "projects"; }
+    VIEWS.forEach(function (v) {
+      var on = v === name;
+      $("view-" + v).hidden = !on;
+      $("tab-" + v).setAttribute("aria-selected", on ? "true" : "false");
+      $("tab-" + v).tabIndex = on ? 0 : -1;
+    });
+    if (push && location.hash !== "#" + name) {
+      try { history.replaceState(null, "", "#" + name); } catch (e) { /* file:// */ }
+    }
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll(".view-tab"), function (btn) {
+    btn.addEventListener("click", function () { showView(btn.dataset.view, true); });
+    btn.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        var next = btn.dataset.view === "projects" ? "builders" : "projects";
+        showView(next, true);
+        $("tab-" + next).focus();
+      }
+    });
+  });
+
+  window.addEventListener("hashchange", function () {
+    showView(location.hash.slice(1), false);
+  });
+
+  // =========================================================================
+  // Find projects: big jobs with no builder named (p.nb, set by the export)
+  // =========================================================================
+
+  var OPEN = PERMITS.filter(function (p) { return p.nb; });
+  var pState = { q: "", area: "", size: 0, stage: "", sort: "value" };
+
+  (function () {
+    var total = 0, review = 0;
+    OPEN.forEach(function (p) {
+      if (p.v) { total += Number(p.v); }
+      if (p.st === "APPLIED") { review++; }
+    });
+    $("p-lede").innerHTML =
+      "<b>" + OPEN.length + " big projects</b> in this period have no " +
+      "contractor named on the permit" +
+      (total ? ", worth <b>" + fmtMoneyShort(total) + "</b> together" : "") +
+      ". The owner may be building it themselves or still choosing a builder. " +
+      (review ? "<b>" + review + "</b> are still in plan review, the earliest point to reach out." : "");
+  })();
+
+  fillAreas($("p-area"), OPEN);
+
+  function projectHtml(p) {
+    var money = fmtMoney(p.v);
+    var desc = [p.s, p.desc].filter(Boolean).join(". ");
+    // Some parcels have no street number yet; the county writes "0".
+    var street = p.a && p.a !== "0" ? p.a : "No street address yet";
+    return '<li class="project">' +
+      (money ? '<div class="money">' + esc(money) + "</div>"
+             : '<div class="money unknown">Value not given</div>') +
+      "<div>" +
+        '<div class="what">' + esc(titleCase(p.t)) + "</div>" +
+        '<div class="what-sub">' + esc(desc || "No description on the permit") + "</div>" +
+      "</div>" +
+      "<div>" +
+        '<div class="where">' + esc(street) + "</div>" +
+        '<div class="where-sub">' + esc(titleCase(p.c)) + (p.z ? " " + esc(p.z) : "") +
+          (p.apn ? "<br>Parcel " + esc(p.apn) : "") + "</div>" +
+      "</div>" +
+      '<div class="when">' + stageTag(p) + "<br>" +
+        (p.d ? "Issued " + fmtDate(p.d) : "Applied " + fmtDate(p.ad)) + "<br>" +
+        '<a href="' + esc(p.u) + '" target="_blank" rel="noopener noreferrer">Permit ' +
+        esc(p.n) + "</a>" +
+      "</div>" +
+    "</li>";
+  }
+
+  function renderProjects() {
+    var words = terms(pState.q);
+    var list = OPEN.filter(function (p) {
+      if (pState.area && p.c !== pState.area) { return false; }
+      if (pState.size && !(Number(p.v) >= pState.size)) { return false; }
+      if (pState.stage && p.st !== pState.stage) { return false; }
+      if (words.length && !hits(permitHay(p), words)) { return false; }
+      return true;
+    });
+    list.sort(pState.sort === "date"
+      ? function (a, b) { return when(b).localeCompare(when(a)); }
+      : function (a, b) { return (Number(b.v) || 0) - (Number(a.v) || 0); });
+
+    var total = list.reduce(function (s, p) { return s + (Number(p.v) || 0); }, 0);
+    $("p-count").textContent = list.length;
+    $("p-total").textContent = total ? fmtMoneyShort(total) + " in declared job value" : "";
+    $("p-list").innerHTML = list.map(projectHtml).join("");
+    $("p-list").hidden = list.length === 0;
+    $("p-empty").hidden = list.length !== 0;
+  }
+
+  [["p-area", "area"], ["p-size", "size"], ["p-stage", "stage"], ["p-sort", "sort"]]
+    .forEach(function (pair) {
+      $(pair[0]).addEventListener("change", function (e) {
+        pState[pair[1]] = pair[1] === "size" ? Number(e.target.value) : e.target.value;
+        renderProjects();
+      });
+    });
+
+  var pTimer = null;
+  $("p-q").addEventListener("input", function (e) {
+    clearTimeout(pTimer);
+    var v = e.target.value;
+    pTimer = setTimeout(function () { pState.q = v.trim(); renderProjects(); }, 130);
+  });
+
+  // =========================================================================
+  // Find builders: grouped by contractor, or the full permit table
+  // =========================================================================
+
+  var state = { q: "", trades: [], area: "", mode: "builders", sort: "value" };
+
+  var SORTS = {
+    builders: [["value", "Most job value"], ["count", "Most permits"],
+               ["early", "Most in plan review"], ["name", "Name"]],
+    permits:  [["date-desc", "Newest first"], ["date-asc", "Oldest first"],
+               ["value", "Highest job value"], ["city", "Town"], ["type", "Permit type"]]
+  };
+
+  function fillSorts() {
+    $("sort").innerHTML = SORTS[state.mode].map(function (s) {
+      return '<option value="' + s[0] + '">' + esc(s[1]) + "</option>";
+    }).join("");
+    state.sort = SORTS[state.mode][0][0];
+  }
 
   function buildStats() {
-    var cities = {}, issued = 0, thisWeek = 0, total = 0, withK = 0;
+    var cities = {}, issued = 0, thisWeek = 0, total = 0, builders = {};
     var early = 0, earlyValue = 0;
     var weekAgo = new Date(PAYLOAD.issued_to + "T00:00:00");
     weekAgo.setDate(weekAgo.getDate() - 7);
@@ -643,29 +1098,22 @@
         if (p.d >= cut) { thisWeek++; }
       }
       if (p.v) { total += Number(p.v); }
-      if (p.k) { withK++; }
+      if (p.k) { builders[p.lic || p.k] = 1; }
     });
 
-    var topCity = Object.keys(cities).sort(function (a, b) {
-      return cities[b] - cities[a];
-    })[0] || "—";
-
     var items = [
-      { label: "Early leads", value: early,
-        sub: "applied, not approved · " + fmtMoneyShort(earlyValue) },
-      { label: "Issued", value: issued,
-        sub: thisWeek + " in the last 7 days" },
-      { label: "Communities", value: Object.keys(cities).length,
-        sub: "busiest: " + topCity.toLowerCase() },
-      { label: "Job value", value: fmtMoneyShort(total),
-        sub: "total declared, all permits" },
-      { label: "Contractors", value: withK,
-        sub: "permits with contractor named" }
+      { label: "Builders", value: Object.keys(builders).length,
+        sub: "named on permits in this period" },
+      { label: "Issued", value: issued, sub: thisWeek + " in the last 7 days" },
+      { label: "In plan review", value: early,
+        sub: "big projects, " + fmtMoneyShort(earlyValue) + " together" },
+      { label: "Job value", value: fmtMoneyShort(total), sub: "declared on all permits" },
+      { label: "Towns", value: Object.keys(cities).length, sub: "with permits" }
     ];
 
     $("stats").innerHTML = items.map(function (it) {
       return '<div class="stat"><span class="label">' + esc(it.label) +
-             '</span><span class="value">' + it.value +
+             '</span><span class="value">' + esc(it.value) +
              '</span><span class="sub">' + esc(it.sub) + "</span></div>";
     }).join("");
   }
@@ -689,21 +1137,8 @@
       });
   }
 
-  function buildStatusOptions() {
-    var seen = {};
-    PERMITS.forEach(function (p) { if (p.st) { seen[p.st] = 1; } });
-    Object.keys(seen).sort().forEach(function (s) {
-      var o = document.createElement("option");
-      o.value = s; o.textContent = s;
-      $("status").appendChild(o);
-    });
-  }
-
-  // -- filtering ------------------------------------------------------------
-
-  function matches(p) {
-    if (state.status && p.st !== state.status) { return false; }
-
+  function matches(p, words) {
+    if (state.area && p.c !== state.area) { return false; }
     if (state.trades.length) {
       var hit = false;
       for (var i = 0; i < state.trades.length; i++) {
@@ -711,39 +1146,125 @@
       }
       if (!hit) { return false; }
     }
-
-    if (state.q) {
-      var hay = (p.n + " " + p.a + " " + p.c + " " + p.z + " " + p.apn + " " +
-                 p.t + " " + p.s + " " + p.desc + " " + p.k + " " + p.ph + " " +
-                 p.lic + " " + classText(p.lc)).toLowerCase();
-      var terms = state.q.toLowerCase().split(/\s+/);
-      for (var j = 0; j < terms.length; j++) {
-        if (terms[j] && hay.indexOf(terms[j]) === -1) { return false; }
-      }
-    }
+    if (words.length && !hits(permitHay(p), words)) { return false; }
     return true;
   }
 
-  function sorted(list) {
-    var out = list.slice();
-    if (state.sort === "issued-asc") {
-      out.sort(function (a, b) { return when(a).localeCompare(when(b)); });
-    } else if (state.sort === "value") {
-      out.sort(function (a, b) { return (Number(b.v) || 0) - (Number(a.v) || 0); });
-    } else if (state.sort === "city") {
-      out.sort(function (a, b) {
-        return (a.c || "").localeCompare(b.c || "") ||
-               when(b).localeCompare(when(a));
-      });
-    } else if (state.sort === "type") {
-      out.sort(function (a, b) {
-        return (a.t || "").localeCompare(b.t || "") ||
-               (a.s || "").localeCompare(b.s || "");
-      });
-    } else {
-      out.sort(function (a, b) { return when(b).localeCompare(when(a)); });
+  // -- by builder -------------------------------------------------------------
+
+  function groupBuilders(list) {
+    var map = {}, order = [];
+    list.forEach(function (p) {
+      if (!p.k) { return; }
+      var key = p.lic || p.k;
+      var b = map[key];
+      if (!b) {
+        b = map[key] = { key: key, name: p.k, phone: p.ph, addr: p.ka, lic: p.lic,
+                         lc: p.lc, ls: p.ls, jobs: [], value: 0, early: 0, towns: {} };
+        order.push(b);
+      }
+      b.jobs.push(p);
+      if (p.v) { b.value += Number(p.v); }
+      if (p.st === "APPLIED") { b.early++; }
+      if (p.c) { b.towns[p.c] = (b.towns[p.c] || 0) + 1; }
+      if (!b.phone && p.ph) { b.phone = p.ph; }
+    });
+    return order;
+  }
+
+  function sortBuilders(list) {
+    var by = {
+      value: function (a, b) { return b.value - a.value || b.jobs.length - a.jobs.length; },
+      count: function (a, b) { return b.jobs.length - a.jobs.length || b.value - a.value; },
+      early: function (a, b) { return b.early - a.early || b.value - a.value; },
+      name:  function (a, b) { return a.name.localeCompare(b.name); }
+    }[state.sort] || function () { return 0; };
+    return list.sort(by);
+  }
+
+  function builderHtml(b) {
+    var towns = Object.keys(b.towns).sort(function (x, y) {
+      return b.towns[y] - b.towns[x];
+    }).slice(0, 3).map(titleCase).join(", ");
+
+    var contact = b.phone
+      ? '<div class="contractor-phone"><a href="tel:' + esc(b.phone.replace(/[^0-9+]/g, "")) +
+        '">' + esc(b.phone) + "</a></div>"
+      : '<div class="contractor-sub">No phone on file</div>';
+    var license = b.lic
+      ? '<div class="license">Lic. ' + esc(b.lic) + (b.lc ? ", " + esc(classText(b.lc)) : "") + "</div>"
+      : "";
+    var warn = b.ls && b.ls.toUpperCase() !== "CLEAR"
+      ? '<div class="license-warn">License: ' + esc(b.ls) + "</div>" : "";
+
+    var jobs = b.jobs.slice().sort(function (x, y) {
+      return when(y).localeCompare(when(x));
+    }).map(function (p) {
+      return "<tr>" +
+        '<td class="mono">' + fmtDate(when(p)) + "</td>" +
+        "<td>" + stageTag(p) + "</td>" +
+        "<td>" + esc(p.a) + '<div class="addr-sub">' + esc(titleCase(p.c)) + "</div></td>" +
+        "<td>" + esc(p.s || p.t) + "</td>" +
+        '<td class="mono" style="text-align:right">' + esc(fmtMoney(p.v) || "—") + "</td>" +
+        '<td class="mono"><a href="' + esc(p.u) + '" target="_blank" rel="noopener noreferrer">' +
+          esc(p.n) + "</a></td>" +
+      "</tr>";
+    }).join("");
+
+    return '<details class="builder"><summary>' +
+        "<div>" +
+          '<div class="bname">' + esc(b.name) + "</div>" + contact + license + warn +
+        "</div>" +
+        '<div class="num">' + b.jobs.length + "<small>permits</small></div>" +
+        '<div class="num hide-sm">' + esc(fmtMoneyShort(b.value)) + "<small>job value</small></div>" +
+        '<div class="areas hide-sm">' + esc(towns) +
+          (b.early ? '<div class="early">' + b.early + " in plan review</div>" : "") +
+        "</div>" +
+        '<span class="chev" aria-hidden="true"></span>' +
+      "</summary>" +
+      '<div class="builder-jobs"><table><tbody>' + jobs + "</tbody></table></div>" +
+    "</details>";
+  }
+
+  // -- by permit (the full table) -------------------------------------------
+
+  function contractorHtml(p) {
+    if (!p.k) { return '<span class="none">Not named</span>'; }
+    var out = '<div class="contractor">' + esc(p.k) + "</div>";
+    if (p.ph) {
+      out += '<div class="contractor-phone"><a href="tel:' +
+             esc(p.ph.replace(/[^0-9+]/g, "")) + '">' + esc(p.ph) + "</a></div>";
+    }
+    out += '<div class="contractor-sub">' + esc(p.ka) + "</div>";
+    if (p.lic) {
+      out += '<div class="license" title="Matched to the state license by ' +
+             esc(p.lm) + '">Lic. ' + esc(p.lic) +
+             (p.lc ? ", " + esc(classText(p.lc)) : "") + "</div>";
+      if (p.ls && p.ls.toUpperCase() !== "CLEAR") {
+        out += '<div class="license-warn">License: ' + esc(p.ls) + "</div>";
+      }
     }
     return out;
+  }
+
+  function sortPermits(list) {
+    var s = state.sort;
+    if (s === "date-asc") {
+      list.sort(function (a, b) { return when(a).localeCompare(when(b)); });
+    } else if (s === "value") {
+      list.sort(function (a, b) { return (Number(b.v) || 0) - (Number(a.v) || 0); });
+    } else if (s === "city") {
+      list.sort(function (a, b) {
+        return (a.c || "").localeCompare(b.c || "") || when(b).localeCompare(when(a));
+      });
+    } else if (s === "type") {
+      list.sort(function (a, b) {
+        return (a.t || "").localeCompare(b.t || "") || (a.s || "").localeCompare(b.s || "");
+      });
+    } else {
+      list.sort(function (a, b) { return when(b).localeCompare(when(a)); });
+    }
+    return list;
   }
 
   function rowHtml(p) {
@@ -752,11 +1273,10 @@
                '<div class="addr-sub">' + esc(p.c || "") +
                (p.z ? " " + esc(p.z) : "") + "</div>" +
                (p.apn ? '<div class="apn">APN ' + esc(p.apn) + "</div>" : "");
-
-    return '<tr>' +
+    return "<tr>" +
       '<td class="status" style="--sc:' + color + '"><span class="status-inner">' +
         '<span class="status-dot"></span><span class="status-text">' +
-        esc(p.st || "—") + "</span></span></td>" +
+        esc(p.st === "APPLIED" ? "In review" : p.st || "—") + "</span></span></td>" +
       '<td class="permit mono"><a href="' + esc(p.u) +
         '" target="_blank" rel="noopener noreferrer">' + esc(p.n) + "</a></td>" +
       '<td class="mono">' + (p.d ? fmtDate(p.d)
@@ -771,28 +1291,37 @@
     "</tr>";
   }
 
+  // -- render -------------------------------------------------------------------
+
   function render() {
-    var list = sorted(PERMITS.filter(matches));
-    $("count").textContent = list.length;
-    $("rows").innerHTML = list.map(rowHtml).join("");
-    $("empty").hidden = list.length !== 0;
+    var words = terms(state.q);
+    var list = PERMITS.filter(function (p) { return matches(p, words); });
+    var n;
 
-    var bits = [];
-    if (state.trades.length) {
-      bits.push(state.trades.map(function (s) {
-        var t = TRADES.filter(function (x) { return x.slug === s; })[0];
-        return t ? t.label : s;
-      }).join(" + "));
+    if (state.mode === "builders") {
+      var builders = sortBuilders(groupBuilders(list));
+      n = builders.length;
+      $("b-list").innerHTML = n
+        ? '<div class="builder-head"><span>Builder and contact</span>' +
+          '<span class="r">Permits</span><span class="r">Job value</span>' +
+          "<span>Working in</span><span></span></div>" +
+          builders.map(builderHtml).join("")
+        : "";
+      $("count-noun").textContent = n === 1 ? "builder" : "builders";
+      $("b-list").hidden = n === 0;
+      $("t-wrap").hidden = true;
+    } else {
+      sortPermits(list);
+      n = list.length;
+      $("rows").innerHTML = list.map(rowHtml).join("");
+      $("count-noun").textContent = n === 1 ? "permit" : "permits";
+      $("t-wrap").hidden = n === 0;
+      $("b-list").hidden = true;
     }
-    if (state.status) { bits.push(state.status); }
-    if (state.q) { bits.push('"' + state.q + '"'); }
-    $("active-filters").textContent = bits.length ? bits.join("  ·  ")
-                                                  : "no filters applied";
-    $("foot-count").textContent = list.length + " of " + PERMITS.length +
-                                  " permits shown";
+    $("count").textContent = n;
+    $("empty").hidden = n !== 0;
+    $("foot-count").textContent = PERMITS.length + " permits in this period";
   }
-
-  // -- wiring ---------------------------------------------------------------
 
   var timer = null;
   $("q").addEventListener("input", function (e) {
@@ -801,17 +1330,23 @@
     timer = setTimeout(function () { state.q = v.trim(); render(); }, 130);
   });
 
-  $("status").addEventListener("change", function (e) {
-    state.status = e.target.value; render();
-  });
+  $("b-area").addEventListener("change", function (e) { state.area = e.target.value; render(); });
+  $("sort").addEventListener("change", function (e) { state.sort = e.target.value; render(); });
 
-  $("sort").addEventListener("change", function (e) {
-    state.sort = e.target.value; render();
+  Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (btn) {
+    btn.addEventListener("click", function () {
+      state.mode = btn.dataset.mode;
+      Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+      fillSorts();
+      render();
+    });
   });
 
   $("reset").addEventListener("click", function () {
-    state = { q: "", trades: [], status: "", sort: state.sort };
-    $("q").value = ""; $("status").value = "";
+    state.q = ""; state.trades = []; state.area = "";
+    $("q").value = ""; $("b-area").value = "";
     Array.prototype.forEach.call(
       $("chips").querySelectorAll(".chip"), function (b) {
         b.setAttribute("aria-pressed", "false");
@@ -819,11 +1354,12 @@
     render();
   });
 
-  $("gap-note").textContent = PAYLOAD.note;
-
+  fillAreas($("b-area"), PERMITS);
+  fillSorts();
   buildStats();
   buildChips();
-  buildStatusOptions();
+  renderProjects();
   render();
+  showView(location.hash.slice(1), false);
 })();
 </script>
