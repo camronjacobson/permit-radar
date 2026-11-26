@@ -73,6 +73,7 @@ from the county's search page, but that page now needs a login too.)
 | `discover-types` | Learn the permit type names a county uses |
 | `fetch` | Pull permits issued in a date window |
 | `enrich` | Fill in job value and contractor for stored permits that lack them |
+| `match-licenses` | Add contractor phone, license number and license type from the state license board |
 | `export` | Write a filtered CSV |
 | `export-all` | Write one CSV per preset, plus a manifest |
 | `viewer` | Build a shareable self-contained HTML browser |
@@ -107,6 +108,58 @@ python -m permit_radar fetch --stage applied --days 7    # early-stage leads
 `--stage applied` searches the same public index by the date a permit was
 **applied for** instead of the date it was issued, for big-project types only
 (see "Early-stage leads" below). It never asks for detail pages.
+
+## Contractor licenses: phone, license type
+
+**Why.** The county gives a contractor's name and mailing address, often a
+P.O. box. The state license board has the rest: business phone, license
+number, license classifications (C-39 Roofing, C-10 Electrical, B General
+Building...) and whether the license is in good standing. A phone number is
+what turns a name into a lead someone can act on.
+
+**Where it comes from (California).** The Contractors State License Board
+publishes every active or renewable license in one free statewide CSV, the
+"License Master" file on its Data Portal
+(https://www.cslb.ca.gov/onlineservices/dataportal/ContractorList). It is
+about 78 MB (about 250,000 licenses), is updated daily, and takes under a
+minute to download. The board leaves out email addresses by law.
+
+```bash
+python -m permit_radar match-licenses --county el_dorado
+```
+
+downloads the file if the copy in `cache/licenses/CA.csv` is more than a
+week old (`--refresh` forces it), then matches every permit that names a
+contractor. The nightly job runs it after `enrich`. If a download fails, the
+previous copy is used.
+
+**How matching works** (`permit_radar/licenses/match.py`). Names are compared
+after removing punctuation and endings like INC and LLC. It prefers a blank to
+a wrong answer, and `license_match` records which rule was used:
+
+| `license_match` | Meaning | How sure |
+|---|---|---|
+| `name+zip` | Business name and ZIP both match | Strong |
+| `name` | Only one license in the state has this name; the ZIP differs (moved, or another office) | Likely |
+| `person+zip` | A sole owner's first and last name, and the ZIP | Strong; never accepted without the ZIP |
+| `address` | Different name, but the only license at that street address and ZIP (usually a "doing business as" name) | Likely |
+| blank | No match, or several licenses fit equally well | Not guessed |
+
+"NRG PROS INC DBA E D LLOYD ROOFING" is tried as the whole name and as each
+side of the "DBA". When several licenses fit, the ZIP, then the exact
+spelling, then good standing break the tie; if none does, the permit gets no
+license.
+
+**Results on 14 days of permits (Nov 12 to 26, 2026):** 337 of the 351
+permits that name a contractor matched (96%): 324 by name and ZIP, 11 by
+name only, 2 by address. Most of the 14 unmatched are individuals' names
+(likely owner-builders) or placeholder text like "NA".
+
+Matches are refreshed every run, so a license that becomes suspended shows
+up within a week. The viewer flags any status other than CLEAR.
+
+**Columns:** `cslb_license`, `contractor_phone`, `license_status`,
+`license_classes`, `license_expires`, `license_match`.
 
 ## Early-stage leads (applied, not yet approved)
 
@@ -269,7 +322,7 @@ Re-running the pull is safe and cheap: a second run over the same window was
 | Staff notes, lot size, subdivision | yes | **no** | no |
 | **Job value** (`valuation`) | no | **yes** | no |
 | **Contractor name and address** | no | **yes** | no |
-| CSLB license number | no | no | no |
+| Contractor phone, license number, license type and status | | from the state license board (`match-licenses`); see [Contractor licenses](#contractor-licenses-phone-license-type) | |
 
 `detail` rows are also given job value and contractor from the printable
 permit (`enrich`), so they end up with everything in both columns.
@@ -280,9 +333,7 @@ on the county's page (fire rebuilds with fees waived, some demolitions) is
 stored as empty, not as a $0 job. `--min-valuation` keeps rows with no job
 value rather than silently dropping them, and says how many there were.
 
-The `data_level` column says which kind each row is. The CSLB license number
-is not on the printable permit; matching contractor names to the state's
-public CSLB license list is a possible next step.
+The `data_level` column says which kind each row is.
 
 The California Public Records Act request in
 `docs/records-request-el-dorado.md` was sent on Nov 25, 2026, before the
@@ -520,13 +571,31 @@ permit_radar/
   sources/
     base.py          the contract a county adapter implements
     el_dorado.py     eTRAKiT adapter
+  licenses/
+    base.py          the contract a state license source implements
+    cslb.py          California (CSLB) License Master file
+    match.py         contractor name/address -> license, shared by all states
 sql/schema.sql       PostgreSQL tables and view
 scripts/sync_local.ps1  start Postgres, git pull, load
 data/permits.csv     every permit, kept in git
 ```
 
-To add a county, subclass `sources.base.Source`, implement `discover_types`,
-`list_issued` and `fetch_detail`, and register it in `sources/__init__.py`.
+### Adding a county
+
+1. Subclass `sources.base.Source` in `permit_radar/sources/<county>.py`. Set
+   `county` (a short slug), `display_name` and `state` (two letters).
+2. Implement `list_issued` and `fetch_detail` (and `list_applied` and
+   `fetch_print` if the county has them; see the El Dorado adapter).
+3. Register it in `sources/__init__.py`.
+4. Map its permit types to the shared categories in `categories.py`, and add
+   its facts to `COUNTIES` there.
+
+Contractor license matching needs nothing extra for a California county:
+`state = "CA"` already points it at the CSLB. For a county in a new state,
+add a license source: subclass `licenses.base.LicenseSource`, implement
+`download` and `read`, and register it in `licenses/__init__.py`. The
+matching rules are shared. A test checks that every county's state has a
+license source.
 
 ## Findings from portal recon
 

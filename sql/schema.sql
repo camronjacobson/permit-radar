@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS permits (
 -- Added Nov 26, 2026 with the printable permit. Done as ALTERs so that an
 -- existing database is upgraded in place; a new one gets the same result.
 ALTER TABLE permits ADD COLUMN IF NOT EXISTS contractor_address text;
+-- State contractor license, matched from contractor name and address.
+ALTER TABLE permits ADD COLUMN IF NOT EXISTS contractor_phone text;
+ALTER TABLE permits ADD COLUMN IF NOT EXISTS license_status   text;
+ALTER TABLE permits ADD COLUMN IF NOT EXISTS license_classes  text;
+ALTER TABLE permits ADD COLUMN IF NOT EXISTS license_expires  date;
+ALTER TABLE permits ADD COLUMN IF NOT EXISTS license_match    text;
 ALTER TABLE permits DROP CONSTRAINT IF EXISTS permits_data_level_check;
 ALTER TABLE permits ADD CONSTRAINT permits_data_level_check
     CHECK (data_level IN ('detail', 'print', 'index'));

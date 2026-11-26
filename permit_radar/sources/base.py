@@ -60,6 +60,10 @@ class Source:
     county = None
     #: human-readable name for logs and CSV output
     display_name = None
+    #: two-letter state code. Picks the contractor-license source used by
+    #: match-licenses (licenses/__init__.py), so a new county in a state we
+    #: already cover gets license matching for free.
+    state = None
 
     def __init__(self, session, conn, log=None):
         self.session = session

@@ -128,12 +128,13 @@ class Session:
     def get(self, url, cache=True):
         return self._request("GET", url, cache=cache)
 
-    def post_form(self, url, fields, cache=True, referer=None):
+    def post_form(self, url, fields, cache=True, referer=None, guard_chars=None):
         body = urllib.parse.urlencode(fields).encode()
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
         if referer:
             headers["Referer"] = referer
-        return self._request("POST", url, body=body, headers=headers, cache=cache)
+        return self._request("POST", url, body=body, headers=headers, cache=cache,
+                             guard_chars=guard_chars)
 
     def post_json(self, url, json_body, cache=True):
         headers = {"Content-Type": "application/json; charset=utf-8"}
@@ -150,7 +151,11 @@ class Session:
 
     # -- engine -------------------------------------------------------------
 
-    def _request(self, method, url, body=None, headers=None, cache=True):
+    def _request(self, method, url, body=None, headers=None, cache=True,
+                 guard_chars=None):
+        """``guard_chars``: check only the start of the response for a block
+        page. For large data files, where a business named "Access Denied
+        Security" further down must not stop the run."""
         cache_key = None
         if cache and self.cache is not None:
             cache_key = self.cache.key(method, url, body)
@@ -159,7 +164,7 @@ class Session:
                 return Response(url, 200, hit, request_body=body, from_cache=True)
 
         text = self._fetch_with_retries(method, url, body, headers)
-        self._guard(text, url)
+        self._guard(text[:guard_chars] if guard_chars else text, url)
 
         if cache_key is not None:
             self.cache.put(cache_key, text, url=url, method=method, body=body)

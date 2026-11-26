@@ -3,6 +3,7 @@
     python -m permit_radar discover-types --county el_dorado
     python -m permit_radar fetch --county el_dorado --days 30
     python -m permit_radar enrich --county el_dorado --limit 500
+    python -m permit_radar match-licenses --county el_dorado
     python -m permit_radar export --preset reroof --days 7 --out leads.csv
 """
 
@@ -270,6 +271,83 @@ def cmd_enrich(args):
     return 0
 
 
+def cmd_match_licenses(args):
+    """Attach state contractor-license details to permits.
+
+    Uses the county's state (Source.state) to pick the license source, keeps
+    the downloaded statewide file for up to a week, and re-matches every
+    permit that names a contractor, so a license that is suspended or renewed
+    shows up within a week.
+    """
+    from . import licenses
+    from .licenses.match import Matcher
+
+    conn = db.init(args.database)
+    source_cls = get_source(args.county)
+    if not source_cls.state:
+        _log(f"{source_cls.display_name} does not say which state it is in; "
+             "set `state` on its Source class")
+        conn.close()
+        return 1
+    registry = licenses.get_license_source(source_cls.state)
+
+    path = args.license_file or os.path.join(
+        args.cache_dir, "licenses", f"{registry.state}.csv")
+    age_days = ((time.time() - os.path.getmtime(path)) / 86400
+                if os.path.exists(path) else None)
+    if args.refresh or age_days is None or age_days > registry.max_age_days:
+        _log(f"downloading the {registry.display_name} license file...")
+        session = Session(cache=None, rate_limit=args.rate_limit, timeout=600, log=_log)
+        try:
+            registry.download(session, path)
+        except (BlockedError, ValueError, OSError) as exc:
+            if age_days is None:
+                _log(f"could not download it and there is no earlier copy: {exc}")
+                conn.close()
+                return 2
+            _log(f"could not download a new copy ({exc}); using the one from "
+                 f"{age_days:.0f} days ago")
+    else:
+        _log(f"using the license file from {age_days:.1f} days ago ({path})")
+
+    matcher = Matcher(registry.read(path))
+    _log(f"{matcher.count:,} licenses loaded")
+
+    rows = conn.execute(
+        "SELECT permit_no, contractor_name, contractor_address FROM permits"
+        " WHERE county=?", (source_cls.county,)).fetchall()
+    methods = {}
+    changed = named = 0
+    for row in rows:
+        values = {}
+        if row["contractor_name"]:
+            named += 1
+            found = matcher.match(row["contractor_name"], row["contractor_address"])
+            if found:
+                rec = found.record
+                values = {
+                    "cslb_license": rec.license_no,
+                    "contractor_phone": rec.phone,
+                    "license_status": rec.status,
+                    "license_classes": rec.classifications,
+                    "license_expires": rec.expires,
+                    "license_match": found.method,
+                }
+                methods[found.method] = methods.get(found.method, 0) + 1
+        if db.set_license(conn, source_cls.county, row["permit_no"], values):
+            changed += 1
+    conn.commit()
+
+    matched = sum(methods.values())
+    _log(f"\n{named} permits name a contractor; {matched} matched to a license"
+         + (f" ({100 * matched / named:.0f}%)" if named else ""))
+    for method, count in sorted(methods.items(), key=lambda kv: -kv[1]):
+        _log(f"  {count:6}  {method}")
+    _log(f"{changed} permits changed")
+    conn.close()
+    return 0
+
+
 def cmd_export(args):
     conn = db.init(args.database)
 
@@ -413,11 +491,29 @@ def cmd_viewer(args):
             "v": row["valuation"],
             "k": row["contractor_name"] or "",
             "ka": row["contractor_address"] or "",
+            "ph": row["contractor_phone"] or "",
+            "lic": row["cslb_license"] or "",
+            "lc": row["license_classes"] or "",
+            "ls": row["license_status"] or "",
+            "lm": row["license_match"] or "",
             "u": row["source_url"] or "",
             "tr": trades,
         })
 
     counties = sorted({row["county"] for row in rows})
+
+    # Plain-English names for the license classifications on the page, from
+    # each county's state license source (e.g. C-39 -> Roofing).
+    from . import licenses
+    class_names = {}
+    for county in counties:
+        state = getattr(REGISTRY.get(county), "state", None)
+        if state not in licenses.REGISTRY:
+            continue
+        registry = licenses.get_license_source(state)
+        for p in permits:
+            for code in filter(None, (c.strip() for c in p["lc"].split(","))):
+                class_names.setdefault(code, registry.describe_class(code))
     display = ", ".join(
         REGISTRY[c].display_name if c in REGISTRY else c for c in counties
     ) or "No county data"
@@ -434,8 +530,11 @@ def cmd_viewer(args):
             "ISSUED means the permit was issued; on newer permits the county "
             "does not show whether it has since been finaled. Job value is "
             "the value declared on the permit. Contractor and job value come "
-            "from the county's public printable permit."
+            "from the county's public printable permit; phone, license number "
+            "and license type come from the state contractor license board, "
+            "matched by business name and address."
         ),
+        "class_names": class_names,
         "trades": [
             {"slug": name,
              "label": name.replace("-", " "),
@@ -651,6 +750,17 @@ def build_parser():
     p.add_argument("--limit", type=int,
                    help="stop after N permits (newest first)")
     p.set_defaults(func=cmd_enrich)
+
+    p = sub.add_parser("match-licenses",
+                       help="add contractor phone, license number and type "
+                            "from the state license board")
+    add_fetch_args(p)
+    p.add_argument("--refresh", action="store_true",
+                   help="download a new license file even if the last one "
+                        "is less than a week old")
+    p.add_argument("--license-file",
+                   help="use this already-downloaded license file instead")
+    p.set_defaults(func=cmd_match_licenses)
 
     p = sub.add_parser("export", help="write a filtered CSV")
     p.add_argument("--out", default="leads.csv", help="output path")

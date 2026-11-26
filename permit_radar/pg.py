@@ -45,10 +45,11 @@ PG_COLUMNS = (
     "site_address", "site_city", "site_state", "site_zip", "site_apn",
     "subdivision", "tract", "block", "lot", "section_twp_rng",
     "lot_acres", "total_sq_ft", "valuation", "contractor_name",
-    "contractor_address", "cslb_license", "data_level", "source_url", "first_seen_at", "updated_at",
+    "contractor_address", "cslb_license", "contractor_phone", "license_status",
+    "license_classes", "license_expires", "license_match", "data_level", "source_url", "first_seen_at", "updated_at",
 )
 _DATE_COLUMNS = {"applied_date", "approved_date", "issued_date",
-                 "finaled_date", "expiration_date"}
+                 "finaled_date", "expiration_date", "license_expires"}
 _NUMBER_COLUMNS = {"lot_acres", "total_sq_ft", "valuation"}
 _TIME_COLUMNS = {"first_seen_at", "updated_at"}
 

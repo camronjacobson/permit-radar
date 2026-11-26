@@ -71,7 +71,14 @@ CREATE TABLE IF NOT EXISTS permits (
     valuation         REAL,
     contractor_name   TEXT,
     contractor_address TEXT,             -- business mailing address, one line
-    cslb_license      TEXT,
+    -- State contractor license (California: CSLB), matched by
+    -- match-licenses from contractor name and address. See README.
+    cslb_license      TEXT,              -- license number
+    contractor_phone  TEXT,              -- business phone on the license
+    license_status    TEXT,              -- e.g. CLEAR, Work Comp Susp
+    license_classes   TEXT,              -- e.g. "B, C-10"
+    license_expires   TEXT,              -- ISO date
+    license_match     TEXT,              -- how it was matched: name+zip, name, ...
 
     source_url        TEXT,
     -- How complete the row is: 'detail' = read from the permit's own page;
@@ -119,8 +126,13 @@ PERMIT_FIELDS = (
     "subdivision", "tract", "block", "lot", "section_twp_rng",
     "lot_sq_ft", "total_sq_ft",
     "valuation", "contractor_name", "contractor_address", "cslb_license",
-    "source_url", "data_level",
+    "contractor_phone", "license_status", "license_classes", "license_expires",
+    "license_match", "source_url", "data_level",
 )
+
+# Columns the license matcher fills in (see match-licenses in cli.py).
+LICENSE_FIELDS = ("cslb_license", "contractor_phone", "license_status",
+                  "license_classes", "license_expires", "license_match")
 
 # How complete a row is, least to most. A refetch can move a row up this
 # list but never down: an index-only pass must not erase what a printable
@@ -163,11 +175,13 @@ def _migrate(conn):
 
     Adds ``data_level`` to databases created before Nov 2026. Rows that have a
     subtype were read from a detail page; the rest only came from the index.
-    Adds ``contractor_address`` (Nov 26, 2026).
+    Adds ``contractor_address`` and the license columns (Nov 26, 2026).
     """
     columns = {row[1] for row in conn.execute("PRAGMA table_info(permits)")}
-    if "contractor_address" not in columns:
-        conn.execute("ALTER TABLE permits ADD COLUMN contractor_address TEXT")
+    for column in ("contractor_address", "contractor_phone", "license_status",
+                   "license_classes", "license_expires", "license_match"):
+        if column not in columns:
+            conn.execute(f"ALTER TABLE permits ADD COLUMN {column} TEXT")
     if "data_level" not in columns:
         conn.execute("ALTER TABLE permits ADD COLUMN data_level TEXT")
         conn.execute(
@@ -245,6 +259,26 @@ def upsert_permit(conn, county, permit_no, values):
         (*changes.values(), now, county, permit_no),
     )
     return "updated"
+
+
+def set_license(conn, county, permit_no, values):
+    """Write the license columns for one permit, blanks included.
+
+    Unlike upsert_permit this does overwrite with blanks: when a contractor
+    no longer matches a license (or the permit's contractor changed), the
+    old phone number must not stay attached to it. Returns True if changed.
+    """
+    row = conn.execute(
+        f"SELECT {', '.join(LICENSE_FIELDS)} FROM permits WHERE county=? AND permit_no=?",
+        (county, permit_no)).fetchone()
+    new = tuple(values.get(f) or None for f in LICENSE_FIELDS)
+    if row is None or tuple(row) == new:
+        return False
+    conn.execute(
+        f"UPDATE permits SET {', '.join(f + '=?' for f in LICENSE_FIELDS)}, updated_at=?"
+        " WHERE county=? AND permit_no=?",
+        (*new, _now(), county, permit_no))
+    return True
 
 
 def save_types(conn, county, types):

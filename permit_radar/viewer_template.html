@@ -404,6 +404,10 @@
 
   .contractor { font-weight: 600; font-size: 13.5px; }
   .contractor-sub { font-size: 12.5px; color: var(--ink-2); }
+  .contractor-phone { font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+  .contractor-phone a { color: var(--accent); text-decoration: none; }
+  .license { font-size: 12px; color: var(--ink-2); }
+  .license-warn { font-size: 12px; font-weight: 600; color: var(--st-expired); }
   .none { color: var(--ink-2); font-size: 13px; }
 
   td.desc {
@@ -482,7 +486,7 @@
     <div class="control-row">
       <label class="field-label" for="q">Search</label>
       <input type="search" id="q"
-             placeholder="Address, city, contractor, permit number, description…">
+             placeholder="Address, city, contractor, license type, permit number…">
       <label class="field-label" for="status" style="width:auto">Stage</label>
       <select id="status"><option value="">All stages</option></select>
       <label class="field-label" for="sort" style="width:auto">Sort</label>
@@ -570,6 +574,35 @@
     if (!iso) { return "—"; }
     var p = iso.split("-");
     return p[1] + "/" + p[2] + "/" + p[0].slice(2);
+  }
+
+  var CLASS_NAMES = PAYLOAD.class_names || {};
+
+  // "B, C-39" -> "B General Building, C-39 Roofing"
+  function classText(codes) {
+    return (codes || "").split(",").map(function (c) {
+      c = c.trim();
+      return CLASS_NAMES[c] ? c + " " + CLASS_NAMES[c] : c;
+    }).join(", ");
+  }
+
+  function contractorHtml(p) {
+    if (!p.k) { return '<span class="none">not listed</span>'; }
+    var out = '<div class="contractor">' + esc(p.k) + "</div>";
+    if (p.ph) {
+      out += '<div class="contractor-phone"><a href="tel:' +
+             esc(p.ph.replace(/[^0-9+]/g, "")) + '">' + esc(p.ph) + "</a></div>";
+    }
+    out += '<div class="contractor-sub">' + esc(p.ka) + "</div>";
+    if (p.lic) {
+      out += '<div class="license" title="Matched to the state license by ' +
+             esc(p.lm) + '">Lic. ' + esc(p.lic) +
+             (p.lc ? " · " + esc(classText(p.lc)) : "") + "</div>";
+      if (p.ls && p.ls.toUpperCase() !== "CLEAR") {
+        out += '<div class="license-warn">License: ' + esc(p.ls) + "</div>";
+      }
+    }
+    return out;
   }
 
   // Issued date, or the application date for projects not issued yet.
@@ -681,7 +714,8 @@
 
     if (state.q) {
       var hay = (p.n + " " + p.a + " " + p.c + " " + p.z + " " + p.apn + " " +
-                 p.t + " " + p.s + " " + p.desc + " " + p.k).toLowerCase();
+                 p.t + " " + p.s + " " + p.desc + " " + p.k + " " + p.ph + " " +
+                 p.lic + " " + classText(p.lc)).toLowerCase();
       var terms = state.q.toLowerCase().split(/\s+/);
       for (var j = 0; j < terms.length; j++) {
         if (terms[j] && hay.indexOf(terms[j]) === -1) { return false; }
@@ -732,9 +766,7 @@
         '<div class="type-sub">' + esc(p.s) + "</div></td>" +
       '<td class="mono value">' + (fmtMoney(p.v) ? esc(fmtMoney(p.v))
         : '<span class="none">—</span>') + "</td>" +
-      "<td>" + (p.k ? '<div class="contractor">' + esc(p.k) + "</div>" +
-        '<div class="contractor-sub">' + esc(p.ka) + "</div>"
-        : '<span class="none">not listed</span>') + "</td>" +
+      "<td>" + contractorHtml(p) + "</td>" +
       '<td class="desc">' + esc(p.desc || "—") + "</td>" +
     "</tr>";
   }

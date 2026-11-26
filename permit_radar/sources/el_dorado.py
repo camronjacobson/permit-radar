@@ -180,6 +180,7 @@ def _label(html_text, suffix, tag="span"):
 class ElDoradoSource(Source):
     county = "el_dorado"
     display_name = "El Dorado County, CA"
+    state = "CA"
 
     # -- session ------------------------------------------------------------
 

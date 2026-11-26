@@ -99,6 +99,11 @@ jobs:
           python -m permit_radar enrich --county el_dorado \
             --limit "${{ github.event.inputs.enrich_limit || '1200' }}"
 
+      - name: Match contractors to state licenses (phone, license type)
+        # Downloads the CSLB's statewide license file (about 78 MB, under a
+        # minute) at most once a week; it is kept in the cache folder.
+        run: python -m permit_radar match-licenses --county el_dorado
+
       - name: Update the permit snapshot
         # data/permits.csv is the durable record and how the data reaches
         # the PostgreSQL database on the project PC (git pull + load-postgres).
