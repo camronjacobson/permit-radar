@@ -91,6 +91,16 @@ class Source:
         """Link to the permit on the county's own site, if there is one."""
         return None
 
+    #: True if the county has a second public page per permit that fills in
+    #: fields the detail page lacks (El Dorado: the printable permit, with
+    #: job value and contractor).
+    supports_print = False
+
+    def fetch_print(self, permit_no):
+        """Fetch and parse the printable permit. Returns a dict keyed by
+        db.PERMIT_FIELDS, or None if the county has no such permit."""
+        raise NotImplementedError
+
     # -- helpers ------------------------------------------------------------
 
     @staticmethod

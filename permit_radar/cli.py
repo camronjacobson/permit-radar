@@ -2,6 +2,7 @@
 
     python -m permit_radar discover-types --county el_dorado
     python -m permit_radar fetch --county el_dorado --days 30
+    python -m permit_radar enrich --county el_dorado --limit 500
     python -m permit_radar export --preset reroof --days 7 --out leads.csv
 """
 
@@ -77,34 +78,49 @@ def cmd_fetch(args):
 
     found = inserted = updated = 0
     # Detail pages give the full record but may need a login (El Dorado,
-    # since Nov 2026). We try them unless told not to, and fall back to
-    # index-only the first time a login screen comes back. The applied
-    # stage never asks for them: a permit that is only applied for has
-    # little on its page yet, and it is fetched again once it is issued.
+    # since Nov 2026). We try them unless told not to, and stop asking the
+    # first time a login screen comes back. The applied stage never asks
+    # for them: a permit that is only applied for has little on its page
+    # yet, and it is fetched again once it is issued.
     want_detail = not (args.index_only or applied)
+    # The printable permit (El Dorado) is public and carries job value and
+    # contractor. It is worth asking for applied permits too: the county
+    # often records the contractor before the permit is approved.
+    want_print = source.supports_print and not (args.index_only or args.no_print)
     try:
         lister = source.list_applied if applied else source.list_issued
         records = list(lister(start, end))
         found = len(records)
-        _log(f"\n{found} permits in the {args.stage} index; "
-             f"{'fetching detail' if want_detail else 'saving index fields only'}...")
+        pages = [name for name, wanted in (("detail", want_detail),
+                                           ("printable permit", want_print))
+                 if wanted]
+        doing = ("fetching " + " and ".join(pages)) if pages else "saving index fields only"
+        _log(f"\n{found} permits in the {args.stage} index; {doing}...")
 
         for index, record in enumerate(records, 1):
             if args.limit and index > args.limit:
                 _log(f"stopping at --limit {args.limit}")
                 break
 
-            values = None
+            detail = printed = None
             if want_detail:
                 try:
-                    values = source.fetch_detail(record.permit_no)
+                    detail = source.fetch_detail(record.permit_no)
                 except DetailUnavailableError as exc:
                     want_detail = False
                     _log(f"\nNOTE: {exc}")
-                    _log("Switching to index-only mode for the rest of this run: "
-                         "permit number, type, issue date, address and APN are "
-                         "still saved. No login is attempted.\n")
+                    _log("No longer asking for detail pages this run. No login "
+                         "is attempted.\n")
+            if want_print:
+                try:
+                    printed = source.fetch_print(record.permit_no)
+                except DetailUnavailableError as exc:
+                    want_print = False
+                    _log(f"\nNOTE: {exc}")
+                    _log("No longer asking for printable permits this run; "
+                         "the index fields are still saved.\n")
 
+            values = merge_pages(detail, printed)
             if values is None:
                 values = record.index_values(
                     source_url=source.detail_url(record.permit_no))
@@ -134,7 +150,8 @@ def cmd_fetch(args):
 
         conn.commit()
         db.finish_run(conn, run_id, found, inserted, updated, "ok",
-                      None if want_detail else "index-only")
+                      "detail" if want_detail else
+                      "print" if want_print else "index-only")
 
     except BlockedError as exc:
         conn.commit()
@@ -159,6 +176,96 @@ def cmd_fetch(args):
 
     _log(f"\ndone: {found} found, {inserted} new, {updated} updated")
     _log(f"cache: {cache.stats()}")
+    conn.close()
+    return 0
+
+
+def merge_pages(detail, printed):
+    """Combine a detail page and a printable permit into one set of values.
+
+    Either may be None. The detail page wins where both have a value (it is
+    the fuller record); the printable permit fills in what the detail page
+    lacks, which is job value and contractor. Returns None if both are None.
+    """
+    if detail is None and printed is None:
+        return None
+    if detail is None:
+        return dict(printed)
+    values = dict(detail)
+    for field, value in (printed or {}).items():
+        if field in ("data_level", "source_url"):
+            continue
+        if values.get(field) in (None, "") and value not in (None, ""):
+            values[field] = value
+    return values
+
+
+def cmd_enrich(args):
+    """Fetch the printable permit for stored permits that lack it.
+
+    Used once to backfill job value and contractor onto permits collected
+    before the printable permit was found, and nightly as a catch-up for
+    anything a fetch missed. Newest permits first, so the leads that matter
+    most are filled in first if --limit cuts the run short.
+    """
+    conn, cache, source = _build(args)
+    if not source.supports_print:
+        _log(f"{source.display_name} has no printable permit; nothing to do")
+        conn.close()
+        return 0
+
+    printed_urls = {r[0] for r in conn.execute(
+        "SELECT url FROM raw_documents WHERE county=? AND kind='permit_print'",
+        (source.county,))}
+    rows = conn.execute(
+        "SELECT permit_no, data_level, valuation, contractor_name FROM permits"
+        " WHERE county=?"
+        " ORDER BY COALESCE(issued_date, applied_date) DESC, permit_no DESC",
+        (source.county,),
+    ).fetchall()
+    # Index rows always need it. Detail rows need it unless they already
+    # have value or contractor, or their printable permit was already read.
+    todo = [r["permit_no"] for r in rows
+            if (r["data_level"] or "index") == "index"
+            or (r["valuation"] is None and not r["contractor_name"]
+                and source.print_url(r["permit_no"]) not in printed_urls)]
+    needed = len(todo)
+    if args.limit:
+        todo = todo[:args.limit]
+    minutes = len(todo) * max(args.rate_limit, 0.5) / 60
+    _log(f"{source.display_name}: {needed} permits need their printable "
+         f"permit; doing {len(todo)} now (about {minutes:.0f} min)")
+
+    updated = missing = 0
+    try:
+        for index, permit_no in enumerate(todo, 1):
+            try:
+                values = source.fetch_print(permit_no)
+            except DetailUnavailableError as exc:
+                _log(f"\nNOTE: {exc}\nStopping; nothing is lost, the next run "
+                     "picks up where this one stopped.")
+                break
+            if values is None:
+                missing += 1
+            elif db.upsert_permit(conn, source.county, permit_no, values) != "unchanged":
+                updated += 1
+            if index % 25 == 0 or index == len(todo):
+                conn.commit()
+                _log(f"  {index}/{len(todo)} ({updated} updated, "
+                     f"{missing} not found)")
+    except BlockedError as exc:
+        conn.commit()
+        _log(f"\nBLOCKED; stopping without attempting to bypass.\n  {exc}")
+        conn.close()
+        return 2
+    except KeyboardInterrupt:
+        conn.commit()
+        _log("\ninterrupted; progress saved")
+        conn.close()
+        return 130
+
+    conn.commit()
+    _log(f"\ndone: {updated} updated, {missing} not found")
     conn.close()
     return 0
 
@@ -197,8 +304,8 @@ def cmd_export(args):
 
     if filt.valuation_skipped:
         _log(f"note: --min-valuation could not be applied to "
-             f"{filt.valuation_skipped} rows that have no published valuation "
-             f"(El Dorado County does not publish it); those rows were kept.")
+             f"{filt.valuation_skipped} rows that have no job value on record "
+             f"(index-only rows, or $0 on the county's page); those rows were kept.")
     conn.close()
     return 0
 
@@ -305,11 +412,11 @@ def cmd_viewer(args):
         "issued_to": issued_to,
         "generated_at": _dt.datetime.now().strftime("%d %b %Y, %H:%M"),
         "note": (
-            "Valuation and contractor/CSLB fields are blank for El Dorado "
-            "County: its public portal does not publish them to anonymous "
-            "users. Since November 2026 the county's permit pages also need "
-            "a login, so newer permits show only number, type, issue date, "
-            "address and APN (no subtype, status or description)."
+            "Since November 2026 El Dorado County's permit pages need a "
+            "login, so status and staff notes are blank on newer permits. "
+            "Subtype, description, city and ZIP (and job value and "
+            "contractor, in the CSV files) come from the county's public "
+            "printable permit instead."
         ),
         "trades": [
             {"slug": name,
@@ -513,9 +620,19 @@ def build_parser():
     p.add_argument("--limit", type=int,
                    help="stop after N detail fetches (for smoke tests)")
     p.add_argument("--index-only", action="store_true",
-                   help="skip detail pages; save only what the public "
-                        "issued-permits index provides")
+                   help="skip detail pages and printable permits; save only "
+                        "what the public issued-permits index provides")
+    p.add_argument("--no-print", action="store_true",
+                   help="skip the printable permit (job value, contractor)")
     p.set_defaults(func=cmd_fetch)
+
+    p = sub.add_parser("enrich",
+                       help="fetch job value and contractor for stored permits "
+                            "that lack them (printable permit)")
+    add_fetch_args(p)
+    p.add_argument("--limit", type=int,
+                   help="stop after N permits (newest first)")
+    p.set_defaults(func=cmd_enrich)
 
     p = sub.add_parser("export", help="write a filtered CSV")
     p.add_argument("--out", default="leads.csv", help="output path")

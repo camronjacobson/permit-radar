@@ -78,7 +78,9 @@ COUNTIES = {
         "state": "CA",
         "portal_url": "https://edc-trk.aspgov.com/etrakit/",
         "portal_software": "eTRAKiT (CentralSquare)",
-        "publishes_valuation": False,
-        "publishes_contractor": False,
+        # On the public printable permit (found Nov 26, 2026); never on
+        # the detail page. Rows collected index-only may still lack them.
+        "publishes_valuation": True,
+        "publishes_contractor": True,
     },
 }

@@ -44,8 +44,8 @@ PG_COLUMNS = (
     "expiration_date", "description", "notes",
     "site_address", "site_city", "site_state", "site_zip", "site_apn",
     "subdivision", "tract", "block", "lot", "section_twp_rng",
-    "lot_acres", "total_sq_ft", "valuation", "contractor_name", "cslb_license",
-    "data_level", "source_url", "first_seen_at", "updated_at",
+    "lot_acres", "total_sq_ft", "valuation", "contractor_name",
+    "contractor_address", "cslb_license", "data_level", "source_url", "first_seen_at", "updated_at",
 )
 _DATE_COLUMNS = {"applied_date", "approved_date", "issued_date",
                  "finaled_date", "expiration_date"}

@@ -4,17 +4,19 @@ Weekly building-permit lead lists for Northern California, built from county
 permit portals. Currently covers **El Dorado County, CA**; the source layer is
 structured so Placer County (Accela) drops in as one additional module.
 
-> **Status, 24 Nov 2026.** El Dorado County now shows a login screen instead
-> of each permit's detail page. Permit Radar does not log in. It keeps
-> collecting what is still public (permit number, type, exact issue date,
-> address, parcel number) and marks those rows as `index` so nobody mistakes
-> them for complete records. See [Detail pages and the login
-> wall](#detail-pages-and-the-login-wall).
+> **Status, 26 Nov 2026.** El Dorado County shows a login screen instead of
+> each permit's detail page, and Permit Radar does not log in. But the
+> county's **printable permit** is still public, and it carries the two
+> fields that were never public before: **job value and contractor**. Every
+> permit now gets them, along with subtype, description, city and ZIP. See
+> [The printable permit](#the-printable-permit-job-value-and-contractor).
 
 ## What it does
 
-1. Asks each county which permits were **issued** in a date window.
-2. Fetches the detail record for each one.
+1. Asks each county which permits were **issued** (or, for big projects,
+   **applied for**) in a date window.
+2. Fetches each permit's own pages: the detail page where it is public, and
+   El Dorado's printable permit for job value and contractor.
 3. Normalises everything into SQLite, deduplicated on `(county, permit_no)`.
 4. Exports a filtered CSV per trade — reroofs, solar, new residential, remodels.
 
@@ -70,6 +72,7 @@ from the county's search page, but that page now needs a login too.)
 | `init-db` | Create the SQLite schema |
 | `discover-types` | Learn the permit type names a county uses |
 | `fetch` | Pull permits issued in a date window |
+| `enrich` | Fill in job value and contractor for stored permits that lack them |
 | `export` | Write a filtered CSV |
 | `export-all` | Write one CSV per preset, plus a manifest |
 | `viewer` | Build a shareable self-contained HTML browser |
@@ -90,7 +93,8 @@ python -m permit_radar fetch --days 7 --limit 20      # smoke test
 
 Useful flags: `--rate-limit` (seconds between requests, default `1.0`),
 `--no-cache` to force a refetch, `--cache-dir` to relocate the cache,
-`--index-only` to skip detail pages entirely.
+`--no-print` to skip the printable permit, `--index-only` to skip every
+per-permit page.
 
 You don't normally need `--index-only`: `fetch` tries one detail page, and if
 it gets the login screen back it prints a note and switches to index-only by
@@ -137,6 +141,19 @@ first sign of new construction).
 
 The lead list is the `major-projects` export preset. It is filtered by
 application date and has a `stage` column (`applied` or `issued`).
+
+### enrich
+
+```bash
+python -m permit_radar enrich --county el_dorado --limit 500
+```
+
+Fetches the printable permit for permits already in the database that do
+not have it yet, newest first: every `index` row, and `detail` rows with no
+job value or contractor. `fetch` already does this for the permits it finds,
+so `enrich` is for catching up older rows. It was used to backfill the
+~2,950 permits collected before Nov 26, 2026, and the nightly job runs it
+with `--limit 1200` so any leftovers are picked up.
 
 ### export
 
@@ -210,7 +227,12 @@ Pacific — after the county has finished issuing for the day.
 
 Each run pulls permits issued in the last 7 days (a week of overlap catches
 permits the county records late; the database already holds everything
-older), then big projects applied for in the last 7 days. When you start a
+older), then big projects applied for in the last 7 days. Each permit found
+also gets its printable permit (job value, contractor), about 250 requests a
+night. Then `enrich --limit 1200` fills in older permits that do not have
+it yet: the ~2,950 collected before Nov 26, 2026 take the first three
+nights, after which there is almost nothing left to do. The job's time
+limit is 90 minutes to leave room for those first nights. When you start a
 run by hand (Actions, then "Nightly permit pull", then "Run workflow") you
 can raise `applied_days`, e.g. to 90 for a one-time backfill of
 applications. It then writes
@@ -231,34 +253,39 @@ Re-running the pull is safe and cheap: a second run over the same window was
 
 ## Data available per county
 
-| Field | Until Aug 22, 2026 (`detail` rows) | Since Nov 2026 (`index` rows) |
-|---|---|---|
-| Permit number | yes | yes |
-| Type | yes | yes |
-| Subtype | yes | **no** |
-| Status | yes | **no** |
-| Issue date | yes (plus applied, approved, finaled, expiration) | yes, exact day |
-| Applied date | yes | yes for big-project types (from the applied search) |
-| City / ZIP | yes | **no** |
-| Site address | yes | yes (street only) |
-| APN (parcel number) | yes | yes |
-| Work description, staff notes | yes | **no** |
-| Lot size, subdivision | yes | **no** |
-| **Valuation** | **no** | **no** |
-| **Contractor / CSLB** | **no** | **no** |
+| Field | `detail` rows (until Aug 22, 2026) | `print` rows (from Nov 26, 2026) | `index` rows |
+|---|---|---|---|
+| Permit number, type | yes | yes | yes |
+| Subtype | yes | yes | no |
+| Status | yes | **no** | no |
+| Applied, approved, issued dates | yes | yes | issued (exact day); applied for big projects |
+| Finaled, expiration dates | yes | **no** | no |
+| Site address | yes | yes | street only |
+| City / ZIP | yes | yes | no |
+| APN (parcel number) | yes | yes | yes |
+| Short description | yes | yes | no |
+| Staff notes, lot size, subdivision | yes | **no** | no |
+| **Job value** (`valuation`) | no | **yes** | no |
+| **Contractor name and address** | no | **yes** | no |
+| CSLB license number | no | no | no |
 
-Valuation and contractor were never public for El Dorado: the county does not
-show them to anonymous visitors. The columns exist so that counties that do
-publish them can share one table. `--min-valuation` therefore keeps El Dorado
-rows rather than silently dropping them, and prints a note saying so. Total
-square footage has a slot on the page but the county leaves it blank, so it
-is empty too.
+`detail` rows are also given job value and contractor from the printable
+permit (`enrich`), so they end up with everything in both columns.
 
-The `data_level` column says which kind each row is.
+A blank contractor on a `print` row means the county has none on file
+(often an owner-builder, or a contractor not chosen yet). A job value of $0
+on the county's page (fire rebuilds with fees waived, some demolitions) is
+stored as empty, not as a $0 job. `--min-valuation` keeps rows with no job
+value rather than silently dropping them, and says how many there were.
 
-To get contractor and valuation legally, without logging in, the plan is a
-California Public Records Act request for an electronic export. The ready-to-send
-text is in `docs/records-request-el-dorado.md`.
+The `data_level` column says which kind each row is. The CSLB license number
+is not on the printable permit; matching contractor names to the state's
+public CSLB license list is a possible next step.
+
+The California Public Records Act request in
+`docs/records-request-el-dorado.md` was sent on Nov 25, 2026, before the
+printable permit was found. It is still worth having: a bulk export would
+cover older permits and would not depend on a page the county could close.
 
 ## Detail pages and the login wall
 
@@ -284,16 +311,53 @@ public issued-permits index (below) still answers normally.
   automatically, and an `index` row is upgraded to `detail`. A `detail` row
   is never downgraded.
 
-**Ways to get the missing fields back** (none done yet):
+**Getting the missing fields back.** The public printable permit (next
+section) restores most of what the login screen took, and adds job value and
+contractor. Status, staff notes and lot details are still detail-page only.
+A free public account on the portal would show them, but the scraper does
+not log in; whether to is a decision for the project owner.
 
-1. A California Public Records Act request to the county for a bulk export,
-   which may also include valuation and contractor.
-2. A free public account on the portal, if its terms allow automated use.
-   That is a decision for the project owner, not something the scraper does.
+## The printable permit: job value and contractor
 
-Valuation and contractor columns exist in the schema and in the CSV, and stay
-empty for El Dorado. `--min-valuation` therefore keeps El Dorado rows rather
-than silently dropping them, and prints a note saying so.
+**What it is.** `GET /etrakit/custom/printpermit_edco.aspx?permitNo=<permit_no>`
+is the county's own one-page printout of a permit (the "Print Permit" link
+on the portal). It opens without logging in (checked in a private browser
+window on Nov 26, 2026), and it is the only public place the portal shows:
+
+- **JOB VALUE**, stored as `valuation`
+- **CONTRACTOR**: business name (`contractor_name`) and mailing address
+  (`contractor_address`)
+
+It also has type, subtype, description, applied/approved/issued dates, APN,
+and the site address with city and ZIP. Rows built from it have
+`data_level = 'print'`, and their `source_url` is the printout itself, which
+anyone can open.
+
+**Applied permits too.** The county often records the contractor and job
+value before a permit is approved, so the early-stage list (`--stage
+applied`) asks for the printout as well. On Nov 25, 2026 that turned up, for
+example, a $264K new home and a $466K commercial tenant improvement still
+waiting on approval.
+
+**Owner and applicant are never collected.** The page's HTML also contains
+the property owner's and the applicant's names and mailing addresses, inside
+HTML comments: the county switched those sections off, so they never appear
+on screen or on paper. Permit Radar respects that:
+
+- Every HTML comment is deleted before the page is parsed or stored.
+- The printout is never put in the response cache, which saves pages exactly
+  as received. Only the stripped copy goes into `raw_documents`.
+- There are no owner or applicant columns. Tests check that a fake hidden
+  owner block never reaches the parsed fields or the stored page.
+
+Contractor names are businesses (or licensed sole proprietors) shown on the
+public printout. Online permits are filled in by the contractor, so their
+name can arrive in lower case; it is upper-cased like every other field.
+
+**If the county closes it.** If the printout starts returning a login or
+error page, `fetch` notes it once and carries on index-only, and `enrich`
+stops. Nothing already collected is lost. That is also why the records
+request stays open.
 
 ## How El Dorado County is scraped
 
@@ -343,6 +407,8 @@ against one detail page each before being stored.
 - No authentication is used and no CAPTCHA is ever solved or bypassed. If the
   portal starts challenging requests the scraper stops, records the run as
   `blocked`, and prints fallback options.
+- Information the county hides is not collected, even when it is in the
+  page's HTML (owner and applicant on the printable permit; see above).
 - The portal serves no `robots.txt`.
 
 ## PostgreSQL
@@ -407,8 +473,11 @@ Choices worth knowing:
   Ft.", but the values (0.14, 0.33, 5, 10) are clearly acres.
 - **Times are stored with a time zone.** The scraper runs both on a Pacific
   time PC and on GitHub's UTC servers; from Nov 24, 2026 it records UTC.
-- **`data_level`** says whether a row has full detail or only the index basics,
-  so an analysis can include or exclude index-only rows deliberately.
+- **`data_level`** says how complete a row is: `detail` (full page),
+  `print` (printable permit: job value and contractor, but no status or
+  notes) or `index` (basics only), so an analysis can include or exclude
+  rows deliberately. Loading upgrades the table and its check constraint in
+  place, so an existing database needs no manual step.
 
 ## Storage
 

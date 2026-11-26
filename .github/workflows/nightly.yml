@@ -15,6 +15,10 @@ on:
         description: "Days of big-project applications to pull (90 for a one-time backfill)"
         required: false
         default: "7"
+      enrich_limit:
+        description: "Most older permits to fill in with job value and contractor"
+        required: false
+        default: "1200"
 
 # Never let two runs scrape the county at the same time.
 concurrency:
@@ -27,7 +31,9 @@ permissions:
 jobs:
   pull:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 90, not 60: the first nights after Nov 26, 2026 also backfill job
+    # value and contractor onto older permits (see the enrich step).
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v4
@@ -83,6 +89,15 @@ jobs:
           python -m permit_radar fetch \
             --county el_dorado --stage applied \
             --days "${{ github.event.inputs.applied_days || '7' }}"
+
+      - name: Fill in job value and contractor (printable permit)
+        # New permits already get this during the fetches above. This step
+        # catches up older permits: about 2,900 at first, so it takes three
+        # nights at 1,200 a night (20 minutes each), then has almost
+        # nothing left to do.
+        run: |
+          python -m permit_radar enrich --county el_dorado \
+            --limit "${{ github.event.inputs.enrich_limit || '1200' }}"
 
       - name: Update the permit snapshot
         # data/permits.csv is the durable record and how the data reaches

@@ -5,10 +5,10 @@ lead list: a roofer wants reroofs, a window supplier wants remodels and new
 builds. Filtering happens on permit type and subtype, with optional keyword
 matching over the description and the staff notes.
 
-A note on valuation: El Dorado County does not publish it, so
-``--min-valuation`` cannot filter El Dorado rows. Rather than silently drop
-every row for that county, the filter only applies to rows that actually carry
-a valuation, and the caller is warned when it had no effect.
+A note on valuation: some rows have none (index-only rows, permits the
+county recorded at $0, and counties that do not publish it). Rather than
+silently drop those rows, ``--min-valuation`` only applies to rows that carry
+a valuation, and the caller is told how many rows it could not judge.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ EXPORT_COLUMNS = (
     "description",
     "valuation",
     "contractor_name",
+    "contractor_address",
     "cslb_license",
     "finaled_date",
     "expiration_date",
@@ -232,7 +233,7 @@ class Filter:
         if self.min_valuation is not None:
             value = row["valuation"]
             if value is None:
-                # Not published by this county; count it and keep the row.
+                # No job value on record; count it and keep the row.
                 self.valuation_skipped += 1
             elif value < self.min_valuation:
                 return False

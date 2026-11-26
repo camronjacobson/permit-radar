@@ -22,7 +22,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS raw_documents (
     id            INTEGER PRIMARY KEY,
     county        TEXT    NOT NULL,
-    kind          TEXT    NOT NULL,      -- 'issued_index' | 'permit_detail' | 'type_sweep'
+    kind          TEXT    NOT NULL,      -- 'issued_index' | 'permit_detail' | 'permit_print' | ...
     url           TEXT    NOT NULL,
     request_body  TEXT,
     sha256        TEXT    NOT NULL,      -- hash of the *uncompressed* content
@@ -66,16 +66,19 @@ CREATE TABLE IF NOT EXISTS permits (
     lot_sq_ft         TEXT,
     total_sq_ft       TEXT,
 
-    -- Not published by El Dorado County's public portal. Kept so that
-    -- counties which do publish them (Placer/Accela) share one schema.
+    -- Job value and contractor. El Dorado shows them only on its public
+    -- printable permit (since Nov 2026); see README, "The printable permit".
     valuation         REAL,
     contractor_name   TEXT,
+    contractor_address TEXT,             -- business mailing address, one line
     cslb_license      TEXT,
 
     source_url        TEXT,
     -- How complete the row is: 'detail' = read from the permit's own page;
-    -- 'index' = only what the public issued-permits list gives (number,
-    -- type, issue date, address, APN). See README, "Detail pages".
+    -- 'print' = read from the public printable permit (job value and
+    -- contractor, but no status or staff notes); 'index' = only what the
+    -- public issued-permits list gives (number, type, issue date, address,
+    -- APN). See README, "Detail pages".
     data_level        TEXT,
     first_seen_at     TEXT NOT NULL,
     updated_at        TEXT NOT NULL
@@ -115,9 +118,18 @@ PERMIT_FIELDS = (
     "site_address", "site_city", "site_state", "site_zip", "site_apn",
     "subdivision", "tract", "block", "lot", "section_twp_rng",
     "lot_sq_ft", "total_sq_ft",
-    "valuation", "contractor_name", "cslb_license", "source_url",
-    "data_level",
+    "valuation", "contractor_name", "contractor_address", "cslb_license",
+    "source_url", "data_level",
 )
+
+# How complete a row is, least to most. A refetch can move a row up this
+# list but never down: an index-only pass must not erase what a printable
+# permit or a full detail page told us.
+DATA_LEVELS = ("index", "print", "detail")
+
+
+def _level_rank(level):
+    return DATA_LEVELS.index(level) if level in DATA_LEVELS else -1
 
 
 def _now():
@@ -151,8 +163,11 @@ def _migrate(conn):
 
     Adds ``data_level`` to databases created before Nov 2026. Rows that have a
     subtype were read from a detail page; the rest only came from the index.
+    Adds ``contractor_address`` (Nov 26, 2026).
     """
     columns = {row[1] for row in conn.execute("PRAGMA table_info(permits)")}
+    if "contractor_address" not in columns:
+        conn.execute("ALTER TABLE permits ADD COLUMN contractor_address TEXT")
     if "data_level" not in columns:
         conn.execute("ALTER TABLE permits ADD COLUMN data_level TEXT")
         conn.execute(
@@ -216,8 +231,8 @@ def upsert_permit(conn, county, permit_no, values):
         if new in (None, ""):
             continue
         # Never downgrade: an index-only refetch must not relabel a row that
-        # already has full detail.
-        if field == "data_level" and row[field] == "detail":
+        # already has more (see DATA_LEVELS).
+        if field == "data_level" and _level_rank(new) <= _level_rank(row[field]):
             continue
         if row[field] != new:
             changes[field] = new

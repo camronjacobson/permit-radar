@@ -356,6 +356,7 @@ class _FakeSession:
 
     def get(self, url, cache=True):
         self.requests += 1
+        self.get_cache_flags = getattr(self, "get_cache_flags", []) + [cache]
         return _FakeResponse(self.pages.get(url, LOGIN_FIXTURE))
 
     def post_json(self, url, payload, cache=True):
@@ -648,6 +649,183 @@ class PostgresLoad(unittest.TestCase):
         self.assertIn(first[0] + first[1] + first[2], (1,))
 
 
+# -- November 26, 2026: the public printable permit --------------------------
+
+# Shaped like the county's custom/printpermit_edco.aspx, trimmed. All names
+# are made up. The OWNER and APPLICANT rows sit inside HTML comments, exactly
+# as the county hides them; the tests prove they never get through.
+PRINT_FIXTURE = """
+<html><body>
+<span id="lblPermitNo">0396846</span>
+<span id="lblPermitTypeValue" class="medium">ONLINE RESIDENTIAL ROOF REPLACEMENT</span>
+<span id="lblPermitSubType" class="medium">ONLINE RES REMOVE AND REPLACE</span>
+<span id="lblValuation" class="font-medium">21498.86</span>
+<span id="lblSiteAPNValue" class="font-med">083243007</span>
+<span id="lblUseType" class="font-medium">SFD 21 Sq Reroof comp to comp</span>
+<span id="lblAppliedDate" class="font-med">11/12/2026</span>
+<span id="lblApprovedDate" class="font-med">11/25/2026</span>
+<span id="lblIssuedDate" class="font-med">11/25/2026</span>
+<span id="lblSiteAddressValue" class="font-med">3375 BRANIFF CT<br>SHINGLE SPRINGS, CA 95682</span>
+<!--<tr><td>APPLICANT</td><td>
+<span id="lblApplicantNameValue">APPLICANT PERSON</span></td></tr> -->
+<!--<tr><td>OWNER</td><td>
+<span id="lblOwnerNameValue">HOMEOWNER JANE &amp; JOHN</span>
+<span id="lblOwnerAddressValue">99 PRIVATE LN<br>CAMERON PARK CA 95682</span></td></tr> -->
+<span id="lblContractorNameValue" class="font-med">EXAMPLE ROOFING</span>
+<br />
+<span id="lblContractorAddressValue" class="font-med">1 SHOP RD<br>POLLOCK PINES CA 95726</span>
+</body></html>
+"""
+
+# What the county serves for a permit number it does not have: the same
+# template with every value empty.
+EMPTY_PRINT_FIXTURE = """
+<span id="lblPermitTypeValue" class="medium"></span>
+<span id="lblValuation" class="font-medium"></span>
+"""
+
+PRINT_URL_396846 = ("https://edc-trk.aspgov.com/etrakit/custom/"
+                    "printpermit_edco.aspx?permitNo=0396846")
+
+
+class PrintablePermit(unittest.TestCase):
+
+    def setUp(self):
+        self.conn = db.init(":memory:")
+        self.source = ElDoradoSource.__new__(ElDoradoSource)
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_core_fields(self):
+        v = self.source.parse_print(PRINT_FIXTURE, url="u")
+        self.assertEqual(v["permit_type"], "ONLINE RESIDENTIAL ROOF REPLACEMENT")
+        self.assertEqual(v["permit_subtype"], "ONLINE RES REMOVE AND REPLACE")
+        self.assertEqual(v["valuation"], 21498.86)
+        self.assertEqual(v["description"], "SFD 21 Sq Reroof comp to comp")
+        self.assertEqual((v["applied_date"], v["approved_date"], v["issued_date"]),
+                         ("2026-11-12", "2026-11-25", "2026-11-25"))
+        self.assertEqual(v["site_apn"], "083243007")
+        self.assertEqual(v["data_level"], "print")
+        self.assertEqual(v["source_url"], "u")
+
+    def test_site_address_and_city_are_split(self):
+        v = self.source.parse_print(PRINT_FIXTURE)
+        self.assertEqual((v["site_address"], v["site_city"], v["site_state"],
+                          v["site_zip"]),
+                         ("3375 BRANIFF CT", "SHINGLE SPRINGS", "CA", "95682"))
+
+    def test_contractor_name_and_address(self):
+        v = self.source.parse_print(PRINT_FIXTURE)
+        self.assertEqual(v["contractor_name"], "EXAMPLE ROOFING")
+        self.assertEqual(v["contractor_address"], "1 SHOP RD, POLLOCK PINES CA 95726")
+
+    def test_hidden_owner_and_applicant_never_get_through(self):
+        v = self.source.parse_print(PRINT_FIXTURE)
+        everything = " ".join(str(x) for x in v.values())
+        for secret in ("HOMEOWNER", "PRIVATE LN", "APPLICANT PERSON"):
+            self.assertNotIn(secret, everything)
+
+    def test_fetch_stores_only_the_stripped_page_and_skips_the_cache(self):
+        session = _FakeSession(pages={PRINT_URL_396846: PRINT_FIXTURE})
+        source = ElDoradoSource(session, self.conn)
+        v = source.fetch_print("0396846")
+        self.assertEqual(v["contractor_name"], "EXAMPLE ROOFING")
+        self.assertEqual(session.get_cache_flags, [False])
+        stored = [db.read_raw(r) for r in self.conn.execute(
+            "SELECT content FROM raw_documents WHERE kind='permit_print'")]
+        self.assertEqual(len(stored), 1)
+        self.assertNotIn("HOMEOWNER", stored[0])
+        self.assertNotIn("<!--", stored[0])
+        self.assertIn("EXAMPLE ROOFING", stored[0])
+
+    def test_unknown_permit_returns_none_and_stores_nothing(self):
+        session = _FakeSession(pages={PRINT_URL_396846: EMPTY_PRINT_FIXTURE})
+        source = ElDoradoSource(session, self.conn)
+        self.assertIsNone(source.fetch_print("0396846"))
+        stored = self.conn.execute("SELECT COUNT(*) FROM raw_documents").fetchone()[0]
+        self.assertEqual(stored, 0)
+
+    def test_login_or_error_page_raises(self):
+        from permit_radar.errors import DetailUnavailableError
+        source = ElDoradoSource(_FakeSession(), self.conn)   # serves LOGIN_FIXTURE
+        with self.assertRaises(DetailUnavailableError):
+            source.fetch_print("0396846")
+
+    def test_zero_job_value_is_stored_as_unknown(self):
+        page = PRINT_FIXTURE.replace(">21498.86<", ">0<")
+        self.assertIsNone(self.source.parse_print(page)["valuation"])
+
+    def test_contractor_typed_in_lower_case_is_upper_cased(self):
+        page = PRINT_FIXTURE.replace(">EXAMPLE ROOFING<", ">example roofing<")
+        self.assertEqual(self.source.parse_print(page)["contractor_name"],
+                         "EXAMPLE ROOFING")
+
+    def test_blank_contractor_stays_blank(self):
+        page = PRINT_FIXTURE.replace(">EXAMPLE ROOFING<", "><").replace(
+            ">1 SHOP RD<br>POLLOCK PINES CA 95726<", "><")
+        v = self.source.parse_print(page)
+        self.assertEqual((v["contractor_name"], v["contractor_address"]), ("", ""))
+
+
+class DataLevels(unittest.TestCase):
+    """index < print < detail, and a row only ever moves up."""
+
+    def setUp(self):
+        self.conn = db.init(":memory:")
+
+    def tearDown(self):
+        self.conn.close()
+
+    def _level(self):
+        return self.conn.execute("SELECT data_level FROM permits").fetchone()[0]
+
+    def _put(self, level, **extra):
+        values = {"permit_type": "RESIDENTIAL", "data_level": level}
+        values.update(extra)
+        db.upsert_permit(self.conn, "el_dorado", "1", values)
+
+    def test_print_upgrades_index(self):
+        self._put("index")
+        self._put("print", valuation=1000.0)
+        self.assertEqual(self._level(), "print")
+
+    def test_index_never_downgrades_print(self):
+        self._put("print", valuation=1000.0)
+        self._put("index")
+        self.assertEqual(self._level(), "print")
+
+    def test_print_never_downgrades_detail_but_adds_contractor(self):
+        self._put("detail", status="ISSUED")
+        self._put("print", contractor_name="EXAMPLE ROOFING")
+        row = self.conn.execute("SELECT * FROM permits").fetchone()
+        self.assertEqual(row["data_level"], "detail")
+        self.assertEqual(row["contractor_name"], "EXAMPLE ROOFING")
+        self.assertEqual(row["status"], "ISSUED")
+
+
+class MergePages(unittest.TestCase):
+    def test_detail_wins_and_print_fills_the_gaps(self):
+        from permit_radar.cli import merge_pages
+        detail = {"permit_subtype": "ADDITION", "status": "ISSUED",
+                  "valuation": None, "contractor_name": None,
+                  "source_url": "detail-url", "data_level": "detail"}
+        printed = {"permit_subtype": "SOMETHING ELSE", "valuation": 5000.0,
+                   "contractor_name": "EXAMPLE ROOFING",
+                   "source_url": "print-url", "data_level": "print"}
+        merged = merge_pages(detail, printed)
+        self.assertEqual(merged["permit_subtype"], "ADDITION")
+        self.assertEqual(merged["valuation"], 5000.0)
+        self.assertEqual(merged["contractor_name"], "EXAMPLE ROOFING")
+        self.assertEqual((merged["source_url"], merged["data_level"]),
+                         ("detail-url", "detail"))
+
+    def test_print_alone_and_nothing_at_all(self):
+        from permit_radar.cli import merge_pages
+        self.assertEqual(merge_pages(None, {"data_level": "print"})["data_level"], "print")
+        self.assertIsNone(merge_pages(None, None))
+
+
 class Migration(unittest.TestCase):
     def test_old_database_gains_data_level(self):
         import sqlite3
@@ -662,6 +840,17 @@ class Migration(unittest.TestCase):
         db._migrate(conn)
         levels = dict(conn.execute("SELECT permit_no, data_level FROM permits"))
         self.assertEqual(levels, {"1": "detail", "2": "index"})
+
+    def test_old_database_gains_contractor_address(self):
+        import sqlite3
+        conn = sqlite3.connect(":memory:")
+        conn.executescript(db.SCHEMA.replace(
+            "    contractor_address TEXT,             -- business mailing address, one line\n",
+            ""))
+        db._migrate(conn)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(permits)")}
+        self.assertIn("contractor_address", columns)
+        conn.close()
 
 
 if __name__ == "__main__":

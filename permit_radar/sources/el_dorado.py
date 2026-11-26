@@ -22,9 +22,22 @@ Two constraints drive the shape of this module:
   ``discover_types`` sweeps. That view truncates long names to 30 characters,
   so truncated names are resolved against a detail page before use.
 
-Valuation, contractor name and CSLB number are not published anywhere on this
-portal for anonymous users; the Contacts and Fees tabs simply do not render.
-Those columns stay NULL for this county.
+3. Printable permit. ``custom/printpermit_edco.aspx?permitNo=<permit_no>``
+   is the county's own one-page permit printout. It is public (no login,
+   checked Nov 26, 2026) and it is the only place this portal shows the
+   **job value** and the **contractor** (name and mailing address). It also
+   carries subtype, description, applied/approved/issued dates and the
+   site's city and ZIP. It has no status, staff notes or lot details.
+
+   The page's HTML also contains owner and applicant names and addresses
+   inside HTML comments: the county switched those sections off, so they
+   never display. We delete every HTML comment before parsing or storing
+   the page, never put the page in the response cache, and never read those
+   fields. See README, "The printable permit".
+
+The permit detail page never showed valuation or contractor to anonymous
+users (its Contacts and Fees tabs do not render), so ``parse_detail`` leaves
+them empty and the printable permit fills them in.
 
 November 2026 change: the detail page and the HTML search now show the
 county's login screen to anonymous visitors. We do not log in. Instead:
@@ -53,6 +66,7 @@ SEARCH_URL = BASE + "Search/permit.aspx"
 PRINT_URL = BASE + "PermitListPrint.aspx"
 API_URL = BASE + "Map2/Services/GISServices.asmx/AdvancedTrakitQuery"
 DETAIL_URL = SEARCH_URL + "?activityNo={}"
+PERMIT_PRINT_URL = BASE + "custom/printpermit_edco.aspx?permitNo={}"
 
 # Any GUID works; the service uses it only to bucket cached results per client.
 _CACHE_GUID = "00000000-0000-0000-0000-000000000000"
@@ -63,6 +77,8 @@ _PRINT_PAIR_RE = re.compile(
     re.S,
 )
 _TAG_RE = re.compile(r"<[^>]+>")
+_COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
+_BR_RE = re.compile(r"<br\s*/?>", re.I)
 
 # The 35 permit types discovered on 2026-08-22, before the HTML search went
 # behind the login. Used together with whatever is in the database, so a
@@ -107,6 +123,35 @@ _SETTLED_AFTER_DAYS = 7
 def is_detail_page(html_text):
     """True if the page actually contains a permit, not a login screen."""
     return "lblPermitType" in html_text
+
+
+def strip_comments(html_text):
+    """Delete every HTML comment.
+
+    On the printable permit the county hides the owner and applicant
+    sections by commenting them out. Removing all comments first means those
+    names and addresses are never parsed, stored or cached by us.
+    """
+    return _COMMENT_RE.sub("", html_text)
+
+
+def is_permit_print(html_text):
+    """True if this is the printable-permit page (filled in or not).
+
+    False for a login screen, an error page or anything else, which means
+    the page is no longer public and the run should stop asking for it.
+    """
+    return 'id="lblPermitTypeValue"' in html_text
+
+
+def _span_lines(html_text, element_id):
+    """The text lines of one <span id=...>, split where the page has <br>."""
+    match = re.search(r'id="' + re.escape(element_id) + r'"[^>]*>(.*?)</span>',
+                      html_text, re.S)
+    if not match:
+        return []
+    lines = (_text(part) for part in _BR_RE.split(match.group(1)))
+    return [line for line in lines if line]
 
 
 def _text(fragment):
@@ -308,11 +353,87 @@ class ElDoradoSource(Source):
             "section_twp_rng": _label(html_text, "lblSectionTwpRng"),
             "lot_sq_ft": _label(html_text, "lblSiteLotSqFt"),
             "total_sq_ft": _label(html_text, "lblTSquare"),
-            "valuation": None,        # not published by this county
+            "valuation": None,        # not on this page; see parse_print
             "contractor_name": None,
             "cslb_license": None,
             "source_url": url,
             "data_level": "detail",
+        }
+
+    # -- step 3: the printable permit --------------------------------------
+
+    supports_print = True
+
+    def print_url(self, permit_no):
+        return PERMIT_PRINT_URL.format(permit_no)
+
+    def fetch_print(self, permit_no):
+        """Fetch and parse one printable permit.
+
+        Returns the parsed fields, or None if the county has no such permit.
+        Raises DetailUnavailableError if the page is no longer public.
+        """
+        self._ensure_session()
+        url = self.print_url(permit_no)
+        # cache=False: the response cache saves pages exactly as received,
+        # hidden owner sections included. Only the stripped copy is kept.
+        response = self.session.get(url, cache=False)
+        html_text = strip_comments(response.text)
+
+        if not is_permit_print(html_text):
+            raise DetailUnavailableError(
+                "El Dorado County's printable permit page did not come back "
+                "for {}; it may no longer be public.".format(permit_no))
+
+        values = self.parse_print(html_text, url)
+        if values is None:
+            return None
+
+        from .. import db
+        db.store_raw(self.conn, self.county, "permit_print", url, html_text)
+        return values
+
+    def parse_print(self, html_text, url=None):
+        """Map a printable permit onto the normalised permit fields.
+
+        Returns None when the page is the empty template the county serves
+        for a permit number it does not have.
+        """
+        html_text = strip_comments(html_text)
+        if not is_permit_print(html_text):
+            raise DetailUnavailableError("page at {} is not a printable permit"
+                                         .format(url))
+
+        def one(element_id):
+            return " ".join(_span_lines(html_text, element_id))
+
+        permit_type = one("lblPermitTypeValue")
+        if not permit_type:
+            return None
+
+        site = _span_lines(html_text, "lblSiteAddressValue")
+        city, state, postal = _split_print_city_line(site[1] if len(site) > 1 else "")
+
+        return {
+            "permit_type": permit_type,
+            "permit_subtype": one("lblPermitSubType"),
+            "applied_date": self.iso_date(one("lblAppliedDate")),
+            "approved_date": self.iso_date(one("lblApprovedDate")),
+            "issued_date": self.iso_date(one("lblIssuedDate")),
+            "description": one("lblUseType"),
+            "site_address": site[0] if site else "",
+            "site_city": city,
+            "site_state": state,
+            "site_zip": postal,
+            "site_apn": one("lblSiteAPNValue"),
+            "valuation": _money(one("lblValuation")),
+            # Upper-cased: on online permits the contractor types these in
+            # themselves ("jeff imboden"); everything else is upper case.
+            "contractor_name": one("lblContractorNameValue").upper(),
+            "contractor_address": ", ".join(
+                _span_lines(html_text, "lblContractorAddressValue")).upper(),
+            "source_url": url,
+            "data_level": "print",
         }
 
     # -- type catalogue -----------------------------------------------------
@@ -451,6 +572,30 @@ def _parse_print_view(html_text):
     if current:
         records.append(current)
     return records
+
+
+def _money(value):
+    """'297633.96' -> 297633.96. Blank or zero -> None.
+
+    The county records $0 on permits that have no job value (fire rebuild
+    fee waivers, demolitions); a zero would read as a real $0 job.
+    """
+    try:
+        amount = float(str(value).replace("$", "").replace(",", "").strip())
+    except ValueError:
+        return None
+    return amount if amount > 0 else None
+
+
+_PRINT_CITY_RE = re.compile(r"^(.*?),?\s+([A-Z]{2})\s+(\d{5}(?:-\d{4})?)$")
+
+
+def _split_print_city_line(value):
+    """SHINGLE SPRINGS, CA 95682 -> (SHINGLE SPRINGS, CA, 95682)."""
+    match = _PRINT_CITY_RE.match((value or "").strip())
+    if not match:
+        return (value or "").strip(), "", ""
+    return match.group(1).strip().rstrip(","), match.group(2), match.group(3)
 
 
 def _split_city_state_zip(value):

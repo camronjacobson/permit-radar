@@ -67,13 +67,14 @@ CREATE TABLE IF NOT EXISTS permits (
     lot_acres        numeric(10, 2),
     total_sq_ft      numeric(12, 0),
 
-    valuation        numeric(14, 2),    -- NULL where the county does not publish it
+    valuation        numeric(14, 2),    -- job value; NULL if none on record
     contractor_name  text,
     cslb_license     text,              -- California contractor licence number
 
-    -- 'detail' = read from the permit's own page; 'index' = only the basics
-    -- from the public issued-permits list. See README.
-    data_level       text NOT NULL CHECK (data_level IN ('detail', 'index')),
+    -- 'detail' = read from the permit's own page; 'print' = read from the
+    -- public printable permit; 'index' = only the basics from the public
+    -- issued-permits list. See README.
+    data_level       text NOT NULL CHECK (data_level IN ('detail', 'print', 'index')),
     source_url       text,
 
     first_seen_at    timestamptz NOT NULL,   -- when the scraper first saw it
@@ -83,6 +84,13 @@ CREATE TABLE IF NOT EXISTS permits (
     PRIMARY KEY (county_id, permit_no)
 );
 
+-- Added Nov 26, 2026 with the printable permit. Done as ALTERs so that an
+-- existing database is upgraded in place; a new one gets the same result.
+ALTER TABLE permits ADD COLUMN IF NOT EXISTS contractor_address text;
+ALTER TABLE permits DROP CONSTRAINT IF EXISTS permits_data_level_check;
+ALTER TABLE permits ADD CONSTRAINT permits_data_level_check
+    CHECK (data_level IN ('detail', 'print', 'index'));
+
 CREATE INDEX IF NOT EXISTS ix_permits_issued    ON permits (issued_date);
 CREATE INDEX IF NOT EXISTS ix_permits_type      ON permits (county_id, permit_type);
 CREATE INDEX IF NOT EXISTS ix_permits_contractor ON permits (cslb_license)
@@ -91,7 +99,10 @@ CREATE INDEX IF NOT EXISTS ix_permits_contractor ON permits (cslb_license)
 -- The view the dashboard and the findings queries read. It adds the shared
 -- category, the sector, and the issue month, so every query does not have to
 -- repeat the join. Unmapped types fall into 'Other' rather than vanishing.
-CREATE OR REPLACE VIEW permits_v AS
+-- Dropped and rebuilt every load: "p.*" changes shape when a column is added,
+-- and CREATE OR REPLACE cannot reorder a view's columns.
+DROP VIEW IF EXISTS permits_v;
+CREATE VIEW permits_v AS
 SELECT
     p.*,
     COALESCE(m.category, 'Other')                 AS category,
