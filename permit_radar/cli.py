@@ -145,7 +145,8 @@ def cmd_fetch(args):
         _log("  1. Re-run later; the cache means completed work is not repeated.")
         _log("  2. Lower --rate-limit (e.g. --rate-limit 3) and retry.")
         _log("  3. Request the data directly from the county under the")
-        _log("     California Public Records Act (bldgdept@edcgov.us).")
+        _log("     California Public Records Act (BuildingResearch@edcgov.us;")
+        _log("     see docs/records-request-el-dorado.md).")
         conn.close()
         return 2
 

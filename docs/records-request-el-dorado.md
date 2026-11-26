@@ -7,10 +7,12 @@ holds unless an exemption applies, and contractor names, license numbers and
 declared valuations on building permits are normally public.
 
 **How to send it:**
-1. Check the county website for a "Public Records Request" page. If it has an
-   online request portal, paste the text below into it. Otherwise email it to
-   Building Services (`bldgdept@edcgov.us`, the address listed by the
-   building department) and ask them to route it to their records officer.
+1. Email it **to `BuildingResearch@edcgov.us`** (the Building Division's
+   "Permit History Research Requests" address) and **CC
+   `Bldgdevtechs@edcgov.us`** (general building permit questions, non-Tahoe).
+   These addresses are from the Building Division's "Email Us A Question"
+   page (checked Nov 25, 2026). The county's main Records Request page has no
+   general request form.
 2. Fill in the [bracketed] parts. Use your business name if you have one.
 3. The county has **10 days** to say whether it has the records and when it
    will provide them (it can extend this by 14 days). Keep a copy of what
