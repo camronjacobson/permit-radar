@@ -1,0 +1,21 @@
+{
+  "generated_at": "2026-12-21T13:59:58",
+  "issued_from": "2026-11-21",
+  "issued_to": "2026-12-21",
+  "county": "el_dorado",
+  "files": {
+    "accessory-structure.csv": 24,
+    "commercial.csv": 19,
+    "electrical.csv": 85,
+    "major-projects.csv": 120,
+    "mechanical.csv": 93,
+    "needs-builder.csv": 101,
+    "new-residential.csv": 28,
+    "plumbing.csv": 44,
+    "pool.csv": 11,
+    "remodel.csv": 32,
+    "reroof.csv": 76,
+    "solar.csv": 72
+  },
+  "permits_in_window": 463
+}
