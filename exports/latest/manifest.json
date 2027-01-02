@@ -1,21 +1,21 @@
 {
-  "generated_at": "2027-01-01T14:19:17",
-  "issued_from": "2026-12-02",
-  "issued_to": "2027-01-01",
+  "generated_at": "2027-01-02T12:55:25",
+  "issued_from": "2026-12-03",
+  "issued_to": "2027-01-02",
   "county": "el_dorado",
   "files": {
-    "accessory-structure.csv": 25,
+    "accessory-structure.csv": 22,
     "commercial.csv": 21,
-    "electrical.csv": 85,
-    "major-projects.csv": 123,
-    "mechanical.csv": 97,
-    "needs-builder.csv": 102,
-    "new-residential.csv": 37,
-    "plumbing.csv": 48,
+    "electrical.csv": 81,
+    "major-projects.csv": 120,
+    "mechanical.csv": 89,
+    "needs-builder.csv": 96,
+    "new-residential.csv": 35,
+    "plumbing.csv": 44,
     "pool.csv": 12,
-    "remodel.csv": 36,
-    "reroof.csv": 70,
-    "solar.csv": 67
+    "remodel.csv": 34,
+    "reroof.csv": 63,
+    "solar.csv": 65
   },
-  "permits_in_window": 483
+  "permits_in_window": 453
 }
